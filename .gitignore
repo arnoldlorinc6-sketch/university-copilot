@@ -1,0 +1,83 @@
+# Credentials and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.hypothesis/
+
+# Coverage and build output
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Project-generated diagnostics and pipeline output
+/debug/
+/output/
+/data/
+/planner_settings.json
+
+# Local downloaded/generated study materials
+/downloads/
+/artifacts/
+/lecture_notes/
+*.pdf
+*.mp3
+*.m4a
+*.wav
+*.flac
+*.ogg
+*.aac
+*.mp4
+*.m3u8
+*.part
+
+# Authentication and browser/network captures
+*.har
+cookies*.json
+storage_state*.json
+auth_state*
+.tokens/
+.auth/
+QtWebEngine/
+WebEngine/
+
+# Temporary files and logs
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+.staging/
+**/.notes_batches/
+**/notes_rejected/
+**/annotation_previews/
+
+# IDE and operating-system files
+.vscode/
+.idea/
+*.code-workspace
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# JavaScript tooling, if introduced
+node_modules/

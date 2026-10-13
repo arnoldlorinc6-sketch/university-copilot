@@ -1,0 +1,16 @@
+{
+  "__init__.py": "ed315c70fe186fd96c9c9a9e01018ce214900fea95a06adf4bcc240d1620cbf8",
+  "__main__.py": "b4bce02db572c26a55f266b4da3b4cdb2fd1694ead8c611669e3a3c13374a083",
+  "audio.py": "7f46fbc5faea98785cff032a320904876ef92deafde6edaacb9fb644d933b4c8",
+  "auth.py": "49f69a0fe11a72d48caee12d8c6480845427a03b95d53b002ed2b32f5b6a0583",
+  "bundle.py": "13ad8cd9b402b404317746623f67ee100aadc9467564e66da1a397cca1e20b05",
+  "client.py": "c44f0cfcc9bccae2afe66e0fa44897def3db382f3f5ef31d81932526cf7cbcad",
+  "dates.py": "66bd10269f0d96f9f394d1424caa25bdcac6add2aad52bcf959a21eb95710250",
+  "download.py": "e40e7e109f84b659f79117fe39ed807ed9fa5680e110d17486f15920e5055580",
+  "errors.py": "6b080d437be6de5990c43fe76ba7ed4ee6f96f5ca2443569dff821a7ae14c01b",
+  "kaltura.py": "f5eea91c24ae8e4cf8b3c998ad500236cb75235ace34ae9472cc48fc0e6fff71",
+  "lecture_resolver.py": "a5b7de9ebc358263f00419e7b0ff960698c8f131a902a8eb6ba836c6546dfe5f",
+  "models.py": "392cb617c271b46b0b0ef61c02a3f66dd85b78ced31b3df06caa72455937e88e",
+  "parsing.py": "3617705d9564cbc6cb4c48ada631040f54f168b25109e9553a33981c047ad03e",
+  "resolution.py": "3ba4dc7ad1998a636d67a67db22a74a8bffa565b05a6719314b1b3a24b3820c6"
+}

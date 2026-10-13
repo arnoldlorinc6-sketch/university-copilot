@@ -1,0 +1,57 @@
+[reasoning]
+provider = "chatgpt_plan"
+model = "gpt-5.6-sol"
+allow_api_fallback = false
+connect_timeout_s = 20
+read_timeout_s = 600
+max_retries = 2
+
+[transcription]
+model = "gpt-transcribe"
+language = "hu"
+window_seconds = 90
+overlap_seconds = 2
+max_glossary_terms = 80
+retain_debug_windows = false
+
+[alignment]
+model = "gpt-5.6-sol"
+reasoning_effort = "medium"
+chunk_slides = 6
+slide_overlap = 2
+chunk_segments = 9
+segment_overlap = 2
+
+[visual_alignment]
+enabled = true
+model = "gpt-5.6-sol"
+reasoning_effort = "medium"
+dpi = 160
+max_same_slide_gap_segments = 4
+max_sparse_gap_segments = 2
+max_candidates = 4
+non_background_ratio = 0.01
+retain_debug_renders = false
+
+[notes]
+model = "gpt-5.6-sol"
+reasoning_effort = "medium"
+batch_slides = 4
+
+[slides]
+sparse_text_threshold = 24
+
+[ffmpeg]
+ffmpeg_path = ""
+ffprobe_path = ""
+
+[annotation]
+column_ratio = 0.3958333333
+column_margin = 20.0
+header_height = 78.0
+box_gap = 12.0
+box_padding = 12.0
+preferred_body_font_size = 11.0
+minimum_body_font_size = 6.5
+font_step = 0.5
+preview_scale = 1.25

@@ -1,0 +1,3 @@
+# Optional recording acquisition only; never installed automatically.
+# Same Playwright range as the supplied standalone acquisition package.
+playwright>=1.40,<2
