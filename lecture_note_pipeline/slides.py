@@ -34,8 +34,15 @@ def extract_slides(pdf_path: str | Path, output_path: str | Path, config: Slides
         return cached, True
     try:
         import pymupdf
+    except ImportError:
+        raise PDFError(
+            "The PDF reader is missing or could not be loaded. Install PyMuPDF in the app's Python environment."
+        ) from None
+    try:
         pages = []
         with pymupdf.open(pdf) as document:
+            if document.needs_pass:
+                raise PDFError("Slides PDF is password-protected. Choose an unlocked copy.")
             if document.page_count < 1:
                 raise PDFError("Slides PDF contains no pages.")
             for index, page in enumerate(document):

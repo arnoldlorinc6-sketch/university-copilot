@@ -75,7 +75,7 @@ class MoodleAuthCheck(unittest.TestCase):
             if self.failure_at == index:
                 raise RuntimeError(SECRET + ' AuthState SAMLResponse RelayState sesskey cookies <html>')
             if index == 1:
-                return response('<input name="AuthState" value="' + SECRET + '">')
+                return response('<form method="post"><input name="username"><input name="password"><input name="AuthState" value="' + SECRET + '"></form>', url=IDP)
             if index == 2:
                 return response('<form action="https://itc.semmelweis.hu/Shibboleth.sso/SAML2/POST">'
                     '<input name="SAMLResponse" value="' + SECRET + '">'
@@ -279,6 +279,46 @@ class MoodleAuthCheck(unittest.TestCase):
         self.wait(lambda: not window.isVisible())
         self.assertFalse(self.controller.busy)
         self.sessions[0].close.assert_called_once()
+
+
+class SeKaFormCheck(unittest.TestCase):
+    def form(self, action, hidden=''):
+        return response('<form method="post" action="' + action + '">'
+                        '<input name="username" type="text"><input name="password" type="password">'
+                        + hidden + '</form>', url=IDP.removesuffix('.php') + '?AuthState=synthetic')
+
+    def test_query_state_login_sequence(self):
+        from moodle_acquisition.auth import login
+        target = IDP.removesuffix('.php') + '?AuthState=synthetic%2Bstate%26value'
+        session = Mock()
+        session.request.side_effect = [self.form(target),
+            response('<form action="https://itc.semmelweis.hu/Shibboleth.sso/SAML2/POST">'
+                     '<input name="SAMLResponse" value="synthetic"><input name="RelayState" value="synthetic"></form>'),
+            response(), response(LOGGED_IN)]
+        with patch('moodle_acquisition.auth.requests.Session', return_value=session):
+            self.assertIs(login(('synthetic-user', 'synthetic-password')), session)
+        call = session.request.call_args_list[1]
+        self.assertEqual(call.args, ('POST', target))
+        self.assertEqual(call.kwargs['data'], {'username': 'synthetic-user', 'password': 'synthetic-password'})
+
+    def test_unsafe_or_ambiguous_forms_rejected_before_credentials(self):
+        from moodle_acquisition.auth import login, MoodleError
+        for action, hidden in [
+            ('https://evil.invalid/core/loginuserpass?AuthState=synthetic', ''),
+            (IDP + '/unexpected?AuthState=synthetic', ''),
+            (IDP, ''),
+            (IDP + '?AuthState=', ''),
+            (IDP + '?AuthState=one&AuthState=two', ''),
+            (IDP + '?AuthState=one', '<input name="AuthState" value="different">'),
+        ]:
+            with self.subTest(action=action):
+                session = Mock()
+                session.request.return_value = self.form(action, hidden)
+                with patch('moodle_acquisition.auth.requests.Session', return_value=session):
+                    with self.assertRaises(MoodleError):
+                        login(('synthetic-user', 'synthetic-password'))
+                self.assertEqual(session.request.call_count, 1)
+                session.close.assert_called_once()
 
 
 if __name__ == '__main__':

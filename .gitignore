@@ -33,6 +33,8 @@ dist/
 /output/
 /data/
 /planner_settings.json
+/backend/*.db
+/backend/*.sqlite*
 
 # Local downloaded/generated study materials
 /downloads/

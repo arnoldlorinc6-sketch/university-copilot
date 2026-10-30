@@ -21,6 +21,20 @@ python -m pip install -r requirements.txt
 python neptun_app.py
 ```
 
+Materials recording downloads require Microsoft Edge and FFmpeg/FFprobe. The
+desktop requirements include Playwright, which automates the existing Edge
+installation; no separate Playwright browser download is needed. Existing local
+development AI connections remain usable for lecture notes without running the
+optional backend. Explicit backend transcription selection takes priority and
+does not fall back to local API calls. Pilot/production builds require backend
+transcription.
+
+For a reproducible development/test installation, use `requirements-dev.txt`.
+See [the Phase 5A baseline](docs/PHASE5A_BASELINE.md) for backend environment
+loading, external tools, credit/replay expectations, and offline regression commands.
+Phase 5B adds [opt-in backend structured reasoning](docs/ai_architecture_audit/18_phase5b_backend_reasoning.md)
+without changing production ChatGPT/Plan routing.
+
 ## Independent lecture-note prototype
 
 The repository also contains a standalone filesystem-only prototype in
@@ -167,3 +181,17 @@ in the same Python environment with:
 ```powershell
 python -m pip install --upgrade --force-reinstall -r requirements.txt
 ```
+# Phase 6 local ChatGPT provider
+
+Phase 7 now makes the router authoritative. Open **AI settings** to connect
+ChatGPT/Copilot API, refresh credits, choose API-only lecture AI, and explicitly
+authorize paid fallback (OFF by default). API-only Plan remains unsupported.
+See the [Phase 7 runbook](docs/ai_architecture_audit/20_phase7_authoritative_routing_pilot_ux.md)
+and run `python -B ai_routing_phase7_check.py` for offline verification.
+
+See [the Phase 6 integration/runbook](docs/ai_architecture_audit/19_phase6_chatgpt_provider_integration.md)
+for the local text/visual execution contract, explicit Plan ChatGPT adapter,
+development-only direct API compatibility flags and opt-in live smoke commands.
+Run `python -B chatgpt_provider_phase6_check.py` for the offline checkpoint.
+No automatic paid fallback or backend ChatGPT token transfer is enabled.
+

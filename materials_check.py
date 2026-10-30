@@ -18,7 +18,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtCore import QTimer
 from materials.models import *
 from materials.discovery import Discovery, component, match, prune
-from materials.timeline import SemesterRange, SemesterReader, RangeStore, weeks, windows, occurrences, Timeline
+from materials.timeline import (SemesterRange, SemesterReader, RangeStore, weeks, windows, occurrences,
+                                lecture_number_dates, Coverage, Timeline)
 from materials.artifacts import ArtifactStore, bundle_key, prefix, folder_name, lecture_key
 from materials.acquisition import acquire, segment, preflight, executable, recording_files, run_process
 from materials.service import MaterialsService
@@ -181,7 +182,21 @@ class DiscoveryChecks(Base):
     def test_explicit_number_anchor(self):
         item = resource('slides', BASE + 'pluginfile.php/1/a.pdf')
         result = match(TARGET, [], item, True, title='Lecture 4', number_dates={4: date(2026,9,15)})
-        self.assertEqual(result[0], 'matched')
+        self.assertEqual(result[0], 'numbered')
+        self.assertIn(('2026-09-15', 'lecture_number_calendar'), result[2])
+
+    def test_discovery_consumes_target_number_map(self):
+        self.fixture.sections[0]['title'] = '4. előadás'
+        result = self.search(replace(TARGET, number_dates=((4, date(2026,9,15)),)))
+        self.assertEqual(result.slides.status, 'found')
+        self.assertEqual(result.slides.candidates[0].match_status, 'numbered')
+
+    def test_number_anchor_for_other_occurrence_is_excluded(self):
+        item = resource('slides', BASE + 'pluginfile.php/1/a.pdf')
+        target = replace(TARGET, occurrence_date=date(2026, 9, 15))
+        result = match(target, [], item, True, title='6. előadás',
+                       number_dates={6: date(2026, 10, 13)})
+        self.assertEqual(result[0], 'excluded')
     def test_strict_resource_title_date(self):
         self.fixture.sections[0]['title'] = 'Előadások'
         self.fixture.modules[0]['name'] = '2026-09-15 Diák'
@@ -329,6 +344,20 @@ class TimelineChecks(Base):
         other.subject_source_id='other'
         rows=occurrences(Timeline((one,two,other)), 'subject', TARGET.start,TARGET.end)
         self.assertEqual(len(rows),2)
+
+    def test_number_dates_use_selected_live_course_series(self):
+        def ev(identifier, day, course='lecture-a', code='001', kind='Elmélet'):
+            return SimpleNamespace(subject_source_id='subject', course_type=kind,
+                course_source_id=course, course_code=code, start_local=datetime(2026,9,day,10),
+                source_event_id=identifier)
+        chosen = ev('a1', 8)
+        timeline = Timeline((chosen, ev('practice', 9, 'practice', '101', 'Gyakorlat'),
+                             ev('other-lecture', 10, 'lecture-b', '002'), ev('a2', 15)))
+        interval = SemesterRange(date(2026,9,1), date(2026,9,30))
+        self.assertEqual(lecture_number_dates(timeline, 'subject', interval, chosen),
+                         ((1, date(2026,9,8)), (2, date(2026,9,15))))
+        partial = replace(timeline, coverage=(Coverage(date(2026,9,1), date(2026,9,30), 'partial'),))
+        self.assertEqual(lecture_number_dates(partial, 'subject', interval, chosen), ())
 
     def test_partial_first_last_week(self):
         rows=weeks(SemesterRange(date(2026,9,9),date(2026,9,16)))
@@ -649,6 +678,26 @@ class QtChecks(Base):
         self.assertIsNotNone(self.service.bundle.slide_artifact)
         self.assertEqual(self.view.outputs.count(),1)
         self.assertIn('Already downloaded',self.view.cards['slides'][0].text())
+
+    def test_number_based_match_shows_warning_tag(self):
+        candidate=MaterialCandidate('numbered',42,1,2,'Lecture 6 slides','pdf','Lecture 6',
+                                    'stable-numbered',match_status='numbered',association='lecture_number')
+        self.service.search_result=SearchResult(ComponentResult('found',(candidate,)),ComponentResult())
+        self.view.render()
+        self.assertFalse(self.view.match_tags['slides'].isHidden())
+        self.assertEqual(self.view.match_tags['slides'].text(),'Based on lecture number')
+
+    def test_date_number_conflict_shows_both_and_warning(self):
+        dated=MaterialCandidate('dated',42,1,2,'Dated slides','pdf','Dated lecture',
+                                'stable-dated',match_status='matched')
+        numbered=replace(dated,candidate_id='numbered',title='Numbered slides',
+                         stable_source_identity='stable-numbered',match_status='numbered',association='lecture_number')
+        result=component((dated,numbered))
+        self.service.search_result=SearchResult(result,ComponentResult())
+        self.view.render()
+        self.assertEqual(self.view.cards['slides'][1].count(),3)
+        self.assertIn('date and lecture number',self.view.match_tags['slides'].text())
+        self.assertFalse(self.view.match_tags['slides'].isHidden())
 
     def test_retrieve_confirmation_forwards_replace_choice(self):
         self.store.set(self.service.selected,MoodleCandidate(42,'Anatomy Moodle'))

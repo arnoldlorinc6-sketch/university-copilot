@@ -23,7 +23,7 @@ class WeekCanvas(QWidget):
         self.start, self.end = 7 * 60, 20 * 60
         self.setMinimumWidth(560)
         self.setMouseTracking(True)
-        self.setAccessibleName('Weekly schedule, Monday through Sunday')
+        self.setAccessibleName('Weekly schedule, Monday through Friday')
         self.set_schedule(None, {}, ())
 
     def set_schedule(self, candidate, subjects, candidates):
@@ -55,7 +55,7 @@ class WeekCanvas(QWidget):
         return (self.height() - self.TOP - 12) / ((self.end - self.start) / 60)
 
     def meeting_rect(self, meeting):
-        width = (self.width() - self.LEFT) / 7
+        width = (self.width() - self.LEFT) / 5
         return QRectF(self.LEFT + (meeting.day - 1) * width + 3,
                       self.TOP + (meeting.start - self.start) / 60 * self.hour_height,
                       width - 6, max(1, (meeting.end - meeting.start) / 60 * self.hour_height - 1))
@@ -64,9 +64,8 @@ class WeekCanvas(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor('white'))
-        width = (self.width() - self.LEFT) / 7
-        painter.fillRect(QRectF(self.LEFT + 5 * width, 0, 2 * width, self.height()), QColor('#f7f9fb'))
-        for day, name in enumerate(DAYS):
+        width = (self.width() - self.LEFT) / 5
+        for day, name in enumerate(DAYS[:5]):
             x = self.LEFT + day * width
             painter.setPen(QColor('#243744'))
             painter.drawText(QRectF(x, 0, width, self.TOP), Qt.AlignmentFlag.AlignCenter, name if width >= 100 else name[:3])
@@ -107,6 +106,7 @@ class WeekCanvas(QWidget):
 
 class WeekCalendar(QWidget):
     selection_changed = Signal()
+    visible_days = DAYS[:5]
 
     def __init__(self):
         super().__init__()

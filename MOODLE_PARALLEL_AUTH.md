@@ -1,5 +1,24 @@
 # Coordinated Moodle browser and backend login
 
+## SeKA compatibility update — 2026-10-28
+
+SeKA now serves `/simplesaml/module.php/core/loginuserpass` and carries
+`AuthState` in the login form action query, without a hidden state input. Both
+Moodle flows accept this form and the older `.php`/hidden-input form. The backend
+validates the response and form action against the exact SeKA origin and these
+two paths, then posts to the supplied action without rebuilding its query.
+The browser leaves query submission to the website. Missing, empty, duplicate,
+or conflicting state is rejected before credential submission; existing browser
+challenge, form, origin, and one-submission checks remain in place.
+
+Live validation reached `connected` in both the actual embedded WebEngine
+coordinator and backend coordinator, including backend course-access verification.
+No credentials or session values were printed or persisted by the validation.
+Offline validation passed 29 parallel-browser checks, 14 backend-auth checks,
+157 package tests, and 5 startup checks. Five shell checks passed; the provenance
+check reports a pre-existing `kaltura.py` checksum mismatch, outside this change.
+The older validation notes below describe previous versions.
+
 Application startup starts Moodle browser and backend authentication alongside
 Neptun browser and API-agent preparation. Moodle's two independent flows use one
 transient snapshot from the same Neptun username/password source. No initial

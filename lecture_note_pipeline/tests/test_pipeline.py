@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import httpx
 import pymupdf
@@ -13,7 +14,7 @@ from lecture_note_pipeline.alignment import (AlignmentResponse, VisualFallbackRe
     review_markdown as alignment_review)
 from lecture_note_pipeline.api import OpenAIStructuredAdapter, OpenAITranscriber
 from lecture_note_pipeline.config import PipelineConfig, SlidesConfig, TranscriptionConfig
-from lecture_note_pipeline.errors import APIRateLimitError, AlignmentError, StructuredOutputError, TranscriptionError
+from lecture_note_pipeline.errors import APIRateLimitError, AlignmentError, PDFError, StructuredOutputError, TranscriptionError
 from lecture_note_pipeline.models import (AlignmentRecord, NoteBullet, NoteEvidence, SlideNotes,
     StageUsage, TranscriptDocument, UsageDocument)
 from lecture_note_pipeline.notes import (INSTRUCTIONS as NOTE_INSTRUCTIONS, POLICY_VERSION as NOTES_POLICY_VERSION,
@@ -112,6 +113,25 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(result.slides[0].extraction_status, "ok")
         self.assertEqual(result.slides[1].extraction_status, "sparse_text")
         self.assertEqual(json.loads((self.root / "slides.json").read_text(encoding="utf-8"))["slides"][0]["slide_number"], 1)
+
+    def test_missing_pdf_reader_is_not_reported_as_bad_pdf(self):
+        with patch.dict('sys.modules', {'pymupdf': None}):
+            with self.assertRaisesRegex(PDFError, 'PDF reader is missing'):
+                self.slides()
+        self.assertFalse((self.root / 'slides.json').exists())
+
+    def test_password_protected_pdf_has_actionable_error(self):
+        locked = self.root / 'locked.pdf'
+        with pymupdf.open(self.pdf) as document:
+            document.save(locked, encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                          owner_pw='synthetic-owner', user_pw='synthetic-reader')
+        with self.assertRaisesRegex(PDFError, 'password-protected'):
+            extract_slides(locked, self.root / 'slides.json', SlidesConfig())
+
+    def test_invalid_pdf_still_has_sanitized_read_error(self):
+        self.pdf.write_bytes(b'not a PDF; synthetic private content')
+        with self.assertRaisesRegex(PDFError, 'Slides PDF could not be read'):
+            self.slides()
 
     def test_slide_fingerprint_cache_and_change(self):
         first, _ = extract_slides(self.pdf, self.root / "slides.json", SlidesConfig())

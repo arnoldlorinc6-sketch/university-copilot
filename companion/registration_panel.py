@@ -2,6 +2,7 @@
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QDateTimeEdit, QTextEdit, QDialog, QDialogButtonBox, QSpinBox)
+from companion.ui_components import text_label, set_button_role
 
 
 class RegistrationPanel(QWidget):
@@ -11,7 +12,9 @@ class RegistrationPanel(QWidget):
         self._last_phase = None
         self._notice = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(16, 14, 16, 16)
+        layout.setSpacing(10)
+        layout.addWidget(text_label('3 · Review & schedule', 'sectionTitle', False))
         self.note = note = QLabel('Local trigger time: final validation begins then. Keep this app open and signed in. Timing is not sub-second.')
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -39,6 +42,8 @@ class RegistrationPanel(QWidget):
         self.preflight = QPushButton('Preflight / review')
         self.arm = QPushButton('Confirm registration · arm schedule')
         self.cancel = QPushButton('Disarm')
+        set_button_role(self.preflight, 'primary')
+        set_button_role(self.arm, 'danger')
         for button in (self.preflight, self.arm, self.cancel):
             buttons.addWidget(button)
         layout.addLayout(buttons)

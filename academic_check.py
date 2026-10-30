@@ -584,6 +584,31 @@ class AcademicCheck(unittest.TestCase):
         self.assertEqual(view.classes.rowCount(), 0)
         self.assertIn('date window', view.class_status.text())
 
+    def test_ui_class_task_space_toggles_and_type_colors(self):
+        self.ns.events[0]['courseType'] = 'Előadás'
+        self.ns.events[1]['courseType'] = 'Gyakorlat'
+        view = self.view()
+        self.loaded()
+        self.assertGreaterEqual(view.classes.minimumHeight(), 220)
+        self.assertGreaterEqual(view.tasks.minimumHeight(), 220)
+        lecture = view.classes.item(0, 0).background().color()
+        seminar = view.classes.item(1, 0).background().color()
+        self.assertGreater(lecture.green(), lecture.blue())
+        self.assertGreater(seminar.blue(), seminar.green())
+        self.assertLess(lecture.alpha(), 255)
+        self.assertLess(seminar.alpha(), 255)
+        view.class_toggle.click()
+        self.assertTrue(view.classes.isHidden())
+        self.assertTrue(view.class_status.isHidden())
+        self.assertEqual(view.class_toggle.text(), 'ˇ')
+        view.class_toggle.click()
+        self.assertFalse(view.classes.isHidden())
+        self.assertEqual(view.class_toggle.text(), '^')
+        view.task_toggle.click()
+        self.assertTrue(view.tasks.isHidden())
+        self.assertTrue(view.task_status.isHidden())
+        self.assertEqual(view.task_toggle.text(), 'ˇ')
+
     def test_ui_binding_confirmation_and_remove(self):
         self.ms.courses=[SimpleNamespace(id=42,name='Anatomy I'),SimpleNamespace(id=43,name='Anatomy I (alternate)')]
         view = self.view()

@@ -18,6 +18,13 @@ Transcription intentionally remains on the paid OpenAI API `gpt-transcribe` file
 
 ## ChatGPT-plan sign-in
 
+The Phase 5B backend reasoning adapter is an explicit development injection, not
+the default pipeline provider. Legacy direct API reasoning and API fallback now
+require `UNIVERSITY_COPILOT_BUILD_MODE=development` and
+`UNIVERSITY_COPILOT_ALLOW_DIRECT_REASONING=1` in addition to selecting that provider
+or fallback in configuration. Default ChatGPT reasoning is unchanged. See the
+[Phase 5B guide](../docs/ai_architecture_audit/18_phase5b_backend_reasoning.md).
+
 Sign in once before the first default run:
 
 ```powershell
@@ -87,3 +94,12 @@ segment exactly once and marks unresolved slide-boundary disagreements as ambigu
 - PDF annotation is deterministic and makes no model or API call.
 - API transcription is intentional for baseline validation; local Whisper comparison is later work.
 - Copilot/Materials integration, GUI work, and Moodle/Neptun access are outside this milestone.
+# Production routing (Phase 7)
+
+Default adapters now use the authoritative AI runtime: backend transcription,
+ChatGPT-first reasoning, or explicitly selected API-only lecture reasoning.
+Paid fallback is OFF by default and requires stored consent in the desktop's
+**AI settings**. Legacy provider/fallback CLI selectors do not override consent.
+Caching, prompts, schemas and annotation behavior are preserved. See the
+[routing runbook](../docs/ai_architecture_audit/20_phase7_authoritative_routing_pilot_ux.md).
+

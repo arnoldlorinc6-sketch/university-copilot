@@ -117,8 +117,8 @@ def transcribe_audio(audio_paths, slides: SlidesDocument, output_path: str | Pat
     if not force and (cached := read_cached(output, TranscriptDocument, stage_fingerprint)) is not None:
         return cached, True, {}
     if adapter is None:
-        from .api import OpenAITranscriber
-        adapter = OpenAITranscriber()
+        from ai_runtime.execution import RoutedTranscriber
+        adapter = RoutedTranscriber()
     windows = make_windows(audio, config.window_seconds, config.overlap_seconds)
     segments, usage = [], {"request_count": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
     debug = Path(debug_dir) if debug_dir else output.parent / "debug_windows"

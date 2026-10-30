@@ -61,7 +61,7 @@ class MoodleBrowserLoginCoordinator(QObject):
             if url.userName() or url.password():
                 return False
             origin = QUrl(scripts.IDP_ORIGIN)
-            idp = url.scheme() == origin.scheme() and url.host() == origin.host() and url.port(-1) == origin.port(-1) and url.path() == scripts.IDP_PATH
+            idp = url.scheme() == origin.scheme() and url.host() == origin.host() and url.port(-1) == origin.port(-1) and url.path() in scripts.IDP_PATHS
             if idp_only:
                 return idp
             origin = QUrl(scripts.MOODLE_ORIGIN)

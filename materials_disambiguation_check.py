@@ -125,10 +125,26 @@ class MatchingChecks(Base):
         first=next(c for c in result.recording.candidates if c.module_id==110)
         self.assertEqual(first.match_status,'manual')
 
-    def test_reducer_not_weakened(self):
+    def test_clear_date_match_suppresses_manual_noise(self):
         r=Discovery(MoodleClient(Fixture())).search(TARGET)
         c=r.recording.candidates[0]
-        self.assertEqual(component((c,replace(c,candidate_id='other',match_status='manual'))).status,'ambiguous')
+        reduced=component((c,replace(c,candidate_id='other',match_status='manual')))
+        self.assertEqual(reduced.status,'found')
+        self.assertEqual(reduced.candidates,(c,))
+
+    def test_date_and_number_candidates_remain_an_explicit_conflict(self):
+        r=Discovery(MoodleClient(Fixture())).search(TARGET)
+        dated=r.recording.candidates[0]
+        numbered=replace(dated,candidate_id='other',match_status='numbered',association='lecture_number')
+        reduced=component((dated,numbered,replace(dated,candidate_id='manual',match_status='manual')))
+        self.assertEqual(reduced.status,'ambiguous')
+        self.assertEqual(reduced.candidates,(dated,numbered))
+
+    def test_single_number_candidate_is_found(self):
+        r=Discovery(MoodleClient(Fixture())).search(TARGET)
+        numbered=replace(r.recording.candidates[0],match_status='numbered',association='lecture_number')
+        reduced=component((numbered,))
+        self.assertEqual((reduced.status,reduced.candidates),('found',(numbered,)))
 
     def test_full_old_file_date_remains_conflict(self):
         f=Fixture()

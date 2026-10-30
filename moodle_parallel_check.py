@@ -48,6 +48,8 @@ class MoodleParallelCheck(unittest.TestCase):
     def setUp(self):
         self.mode = 'normal'
         self.image_submit = False
+        self.query_state = False
+        self.browser_queries = []
         self.idp_delay = 0
         self.browser_posts = []
         self.sessions = []
@@ -82,15 +84,23 @@ class MoodleParallelCheck(unittest.TestCase):
             def do_GET(self):
                 path = urlsplit(self.path).path
                 if path == '/moodle/auth/shibboleth/index.php':
-                    target = outer.idp + scripts.IDP_PATH + '?AuthState=synthetic-browser-state'
+                    target = outer.idp + (scripts.IDP_PATH.removesuffix('.php') if outer.query_state else scripts.IDP_PATH) + '?AuthState=synthetic-browser-state'
                     if outer.mode == 'external':
                         target = target.replace('127.0.0.1', 'localhost')
                     elif outer.mode == 'unexpected_path':
                         target = outer.idp + '/unexpected'
                     self.redirect(target)
                     return
-                if path in (scripts.IDP_PATH, '/unexpected'):
-                    action = outer.idp + scripts.IDP_PATH
+                if path in (*scripts.IDP_PATHS, '/unexpected'):
+                    action = outer.idp + (scripts.IDP_PATH.removesuffix('.php') if outer.query_state else scripts.IDP_PATH)
+                    if outer.query_state:
+                        action += '?AuthState=synthetic-browser-state'
+                    state_input = '' if outer.query_state else '<input name="AuthState" type="hidden" value="synthetic-browser-state">'
+                    if outer.mode == 'missing_state':
+                        action = action.split('?')[0]
+                        state_input = ''
+                    elif outer.mode == 'duplicate_state':
+                        action += '&AuthState=another-state'
                     if outer.mode == 'unsafe_action':
                         action = outer.moodle + '/steal'
                     user_name = 'unknown_user' if outer.mode == 'unknown_form' else 'username'
@@ -101,7 +111,7 @@ class MoodleParallelCheck(unittest.TestCase):
                               if outer.image_submit else '<button type="submit">Sign in</button>')
                     self.html('<html><body><form method="post" action="' + action + '">'
                               '<input name="' + user_name + '" type="text"><input name="password" type="password">'
-                              '<input name="AuthState" type="hidden" value="synthetic-browser-state">' + extra +
+                              + state_input + extra +
                               submit + '</form></body></html>')
                     return
                 if path == '/moodle/manual-complete':
@@ -117,8 +127,9 @@ class MoodleParallelCheck(unittest.TestCase):
 
             def do_POST(self):
                 fields = parse_qs(self.rfile.read(int(self.headers.get('Content-Length', '0'))).decode())
+                outer.browser_queries.append(parse_qs(urlsplit(self.path).query))
                 outer.browser_posts.append((urlsplit(self.path).path, fields, self.headers.get('Cookie', '')))
-                if urlsplit(self.path).path == scripts.IDP_PATH:
+                if urlsplit(self.path).path in scripts.IDP_PATHS:
                     time.sleep(outer.idp_delay)
                     # This is the SITE'S normal SAML auto-submit, not the coordinator.
                     self.html('<form method="post" action="' + outer.moodle + scripts.ACS_PATH + '">'
@@ -168,7 +179,7 @@ class MoodleParallelCheck(unittest.TestCase):
             if self.backend_failure:
                 raise RuntimeError(PASSWORD + ' AuthState SAMLResponse RelayState sesskey')
             if len(calls) == 1:
-                return response('<input name="AuthState" value="synthetic-backend-state">')
+                return response('<form method="post"><input name="username"><input name="password"><input name="AuthState" value="synthetic-backend-state"></form>', url='https://seka.semmelweis.hu/simplesaml/module.php/core/loginuserpass.php')
             if len(calls) == 2:
                 self.assertTrue(kwargs['data']['username'] == USER and kwargs['data']['password'] == PASSWORD)
                 return response('<form action="https://itc.semmelweis.hu/Shibboleth.sso/SAML2/POST">'
@@ -262,6 +273,29 @@ class MoodleParallelCheck(unittest.TestCase):
         self.assertFalse(self.connection.state.connected)
         self.assertTrue(self.js("!!document.querySelector('a[href*=logout]')"))
         self.assertFalse(PASSWORD in self.window.moodle.backend_status.text())
+
+    def test_current_seka_query_state_and_extensionless_path(self):
+        self.query_state = self.image_submit = True
+        self.connect()
+        self.assertTrue(self.connection.state.connected)
+        self.assertEqual(self.browser_posts[0][0], scripts.IDP_PATH.removesuffix('.php'))
+        self.assertEqual(self.browser_queries[0], {'AuthState': ['synthetic-browser-state']})
+        self.assertNotIn('AuthState', self.browser_posts[0][1])
+        self.assertEqual(self.browser_posts[0][1]['password'], [PASSWORD])
+
+    def test_query_form_without_state_never_submits(self):
+        self.query_state = True
+        self.mode = 'missing_state'
+        self.connect()
+        self.assertEqual(self.browser.state.phase, 'manual_required')
+        self.assertFalse(self.browser_posts)
+
+    def test_query_form_with_duplicate_state_never_submits(self):
+        self.query_state = True
+        self.mode = 'duplicate_state'
+        self.connect()
+        self.assertEqual(self.browser.state.phase, 'manual_required')
+        self.assertFalse(self.browser_posts)
 
     def test_seka_image_login_button_completes_browser_authentication(self):
         self.image_submit = True

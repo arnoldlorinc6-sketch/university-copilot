@@ -9,7 +9,7 @@ from moodle_acquisition.auth import BASE
 from moodle_acquisition.assignment_transport import AssignmentTransport, ReadFailure, numeric_id
 from moodle_acquisition.assignments import display_text
 from moodle_acquisition.models import LectureArea, DateEvidence
-from moodle_acquisition.parsing import lectures, resource, lecture_title
+from moodle_acquisition.parsing import lectures, resource, lecture_title, normalized
 from moodle_acquisition.dates import evidence, merge, resolve_date
 from moodle_acquisition.resolution import ResourceResolver
 from .models import MaterialCandidate, ComponentResult, SearchResult, identity
@@ -23,10 +23,15 @@ MODULES = {'resource', 'url', 'folder', 'subsection', 'label', 'kalvidres', 'pag
 
 def component(candidates, incomplete=False):
     candidates = tuple(candidates)
-    matched = [c for c in candidates if c.match_status == 'matched' and c.supported]
+    dated = tuple(c for c in candidates if c.match_status == 'matched' and c.supported)
+    numbered = tuple(c for c in candidates if c.match_status == 'numbered' and c.supported)
+    if dated:
+        candidates = dated + numbered
+    elif numbered:
+        candidates = numbered
     if incomplete or any(not c.supported for c in candidates):
         state = 'unresolved'
-    elif len(matched) == 1 and len(candidates) == 1:
+    elif len(candidates) == 1 and candidates[0].match_status in ('matched', 'numbered'):
         state = 'found'
     elif len(candidates) > 1:
         state = 'ambiguous'
@@ -40,12 +45,17 @@ def component(candidates, incomplete=False):
 def match(target, context_evidence, item, lecture_context, *, number_dates=None, title=''):
     """No fuzzy or ordering-based dates. Optional explicit number mapping only."""
     rows = merge(context_evidence, item.date_evidence)
+    numbered = False
     if number_dates and not rows:
         number = re.search(r'(?:lecture|week|előadás|hét)\s*(\d+)|(\d+)\.\s*(?:előadás|hét)', title, re.I)
+        number = number or re.search(
+            r'(?:lecture|week|eloadas|het)\s*(\d+)|(\d+)\.\s*(?:lecture|week|eloadas|het)',
+            normalized(title), re.I)
         if number:
             day = number_dates.get(int(number[1] or number[2]))
             if day:
-                rows = evidence(str(day), 'lecture_container_text')
+                rows = evidence(str(day), 'lecture_number_calendar')
+                numbered = True
     day, issue = resolve_date(rows)
     dates = tuple(sorted({(e.date, e.source_type) for e in rows}))
     if target.undated:
@@ -59,6 +69,8 @@ def match(target, context_evidence, item, lecture_context, *, number_dates=None,
             return 'manual', 'Several lectures share this date; choose the material explicitly.', dates
         if item.kind in {'docx', 'generic_file'} or item.kind in SLIDES and not lecture_context:
             return 'manual', 'Document outside a verified lecture container; choose explicitly.', dates
+        if numbered:
+            return 'numbered', 'Lecture number maps to this live Calendar occurrence.', dates
         return 'matched', 'Teaching date matches the selected range and owning container.', dates
     return 'manual', ('Conflicting teaching dates; choose explicitly.' if issue != 'DATE_NOT_FOUND'
                       else 'No verified teaching date; choose explicitly.'), dates
@@ -301,7 +313,9 @@ class Discovery:
                     if day:
                         inherited_date = day
                         context = [DateEvidence(day, 'lecture_container_text', day, row['container'])]
-                status, reason, dates = match(target, context, terminal, row['lecture'])
+                number_title = ' / '.join((row['owner_title'], terminal.title, filename(terminal)))
+                status, reason, dates = match(target, context, terminal, row['lecture'],
+                                              number_dates=dict(target.number_dates), title=number_title)
                 if status == 'excluded':
                     continue
                 if inherited_date:
@@ -315,7 +329,8 @@ class Discovery:
                     source_course_id=row['source_course'], child_module_id=edge.destination_module_id if edge else row['child'],
                     container_title=row['owner_title'], terminal_filename=filename(terminal),
                     evidence_details=tuple(merge(context, terminal.date_evidence)),
-                    association='inherited_container' if inherited_date else 'direct', inherited_date=inherited_date,
+                    association=('lecture_number' if status == 'numbered' else
+                                 'inherited_container' if inherited_date else 'direct'), inherited_date=inherited_date,
                     source_edge=edge)
                 destination = recording if terminal.kind in RECORDINGS | {'zoom'} or '/mod/kalvidres/' in terminal.url else slides
                 destination[key] = candidate

@@ -1,22 +1,41 @@
 """Planning conversation, weekly alternatives and explicit local approval."""
-import json
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPushButton, QComboBox, QSplitter, QFileDialog)
+    QLineEdit, QPushButton, QComboBox, QSplitter)
 from companion.week_calendar import WeekCalendar
 from companion.planning_chat import PlanningChat
+from companion.ui_components import heading, card, set_button_role
+from companion.ai_availability import AIAvailability
+from companion.ai import FeatureCapability
 
 
 class PlanView(QWidget):
-    def __init__(self):
+    def __init__(self, ai_availability=None):
         super().__init__()
+        self.ai_availability = ai_availability or AIAvailability.detect()
         self.controller = None
         self._evaluation = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(12)
+        layout.addWidget(heading('Plan', 'Compare schedule options and save an approved plan to Register.'))
+        self.ai_required, required_layout = card(
+            'AI connection required',
+            'Planning uses AI. Connect an AI service to use this feature.',
+            role='subtleCard')
+        self.ai_setup = QPushButton('Set up AI')
+        set_button_role(self.ai_setup, 'primary')
+        required_layout.addWidget(self.ai_setup, 0, Qt.AlignmentFlag.AlignLeft)
+        self.ai_setup.clicked.connect(self._setup_ai)
+        layout.addWidget(self.ai_required)
+        self.plan_content = QWidget()
+        content_layout = QVBoxLayout(self.plan_content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(12)
+        context_card, context_layout = card('Planning context', 'Confirm the exact term, recommended semester and group before generating options.')
         self.context_label = QLabel('Term · Semester · Group — not confirmed')
         self.context_label.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.context_label)
+        context_layout.addWidget(self.context_label)
         fields = QHBoxLayout()
         self.term = QComboBox()
         self.term.setAccessibleName('Planning academic term')
@@ -25,37 +44,46 @@ class PlanView(QWidget):
         self.group.setPlaceholderText('Group 1–24')
         self.load_terms = QPushButton('Load terms')
         self.confirm = QPushButton('Confirm context')
+        set_button_role(self.confirm, 'primary')
         for widget in (self.term, self.semester, self.group, self.load_terms, self.confirm):
             fields.addWidget(widget)
-        layout.addLayout(fields)
+        context_layout.addLayout(fields)
+        content_layout.addWidget(context_card)
         split = QSplitter()
+        assistant, assistant_layout = card('Planning assistant', 'Tell the planner what matters this week.')
         self.chat, self.calendar = PlanningChat(), WeekCalendar()
+        self.chat.setProperty('uiRole', 'card')
+        self.calendar.setProperty('uiRole', 'card')
         self.chat.setAccessibleName('Planning conversation')
         self.chat.setPlainText('Planning Assistant\nSpecify an academic term, recommended semester and group. '
             'For example: 2026/27/1, semester 1, group 15. Planning reads live Neptun facts; saving only changes the local Register queue.')
-        split.addWidget(self.chat)
+        assistant_layout.addWidget(self.chat, 1)
+        split.addWidget(assistant)
         split.addWidget(self.calendar)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 2)
         split.setSizes([360, 760])
-        layout.addWidget(split, 1)
+        content_layout.addWidget(split, 1)
         row = QHBoxLayout()
         self.instruction = QLineEdit()
         self.instruction.setAccessibleName('Planning instruction')
         self.instruction.setMaxLength(4000)
         self.instruction.setPlaceholderText('Describe your ideal weekly schedule…')
         self.send = QPushButton('Send')
+        set_button_role(self.send, 'primary')
         self.cancel = QPushButton('Cancel')
         for widget in (self.instruction, self.send, self.cancel):
             row.addWidget(widget)
-        layout.addLayout(row)
+        assistant_layout.addLayout(row)
         actions = QHBoxLayout()
         self.approve = QPushButton('Approve selected option')
         self.save = QPushButton('Save plan to Register')
-        self.settings = QPushButton('Research settings…')
+        set_button_role(self.save, 'primary')
+        self.settings = QPushButton('AI settings…')
         for widget in (self.approve, self.save, self.settings):
             actions.addWidget(widget)
-        layout.addLayout(actions)
+        content_layout.addLayout(actions)
+        layout.addWidget(self.plan_content, 1)
         self.send.clicked.connect(self.send_message)
         self.instruction.returnPressed.connect(self.send_message)
         self.cancel.clicked.connect(lambda: self.controller.cancel() if self.controller else None)
@@ -72,11 +100,23 @@ class PlanView(QWidget):
 
     def bind(self, controller, queue_sink):
         self.controller = controller
+        controller.ai_availability = self.ai_availability
         controller.queue_sink = queue_sink
         controller.replied.connect(lambda text: self.append('Companion', text))
         controller.changed.connect(self.refresh)
         controller.reset_view.connect(self.reset)
         self.refresh()
+
+    def _setup_ai(self):
+        window = self.window()
+        if hasattr(window, '_show_backend_connection'):
+            window._show_backend_connection()
+        else:
+            from companion.ai_dialog import AISettingsDialog
+            dialog = AISettingsDialog(self)
+            dialog.exec()
+            self.ai_availability.refresh()
+            self.refresh_controls()
 
     def append(self, who, message):
         self.chat.append_message(who, message)
@@ -121,14 +161,7 @@ class PlanView(QWidget):
             self.append('Companion', str(error))
 
     def choose_settings(self):
-        from planner.runtime import SETTINGS_PATH
-        directory = QFileDialog.getExistingDirectory(self, 'Choose the existing Research Assistant folder')
-        if directory:
-            try:
-                SETTINGS_PATH.write_text(json.dumps({'research_directory': directory}, indent=2), encoding='utf-8')
-                self.append('Companion', 'Research settings location updated. Credentials remain in the existing configuration.')
-            except OSError:
-                self.append('Companion', 'Could not save the settings location.')
+        self._setup_ai()
 
     def reset(self):
         self._evaluation = None
@@ -165,6 +198,19 @@ class PlanView(QWidget):
         self.refresh_controls()
 
     def refresh_controls(self):
+        available = self.ai_availability.feature_available(FeatureCapability.PLAN_ASSISTANT)
+        self.ai_required.setVisible(not available)
+        if self.ai_availability.settings.mode == 'api_only':
+            self.ai_required.findChildren(QLabel)[1].setText('Copilot API planning is not supported yet. Connect ChatGPT and choose '
+                                     'ChatGPT + Copilot API in AI settings to use Plan. Lecture AI works with Copilot API.')
+        else:
+            self.ai_required.findChildren(QLabel)[1].setText('Planning uses AI. Connect ChatGPT in AI settings to use this feature.')
+        self.plan_content.setVisible(available)
+        if not available:
+            for widget in (self.send, self.load_terms, self.confirm, self.term, self.semester,
+                           self.group, self.settings, self.approve, self.save, self.cancel):
+                widget.setEnabled(False)
+            return
         busy = bool(self.controller and self.controller.busy)
         for widget in (self.send, self.load_terms, self.confirm, self.term, self.semester,
                        self.group, self.settings):

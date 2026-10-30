@@ -3,8 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+from ai_contracts.lecture import StrictModel, NoteEvidence, NoteBullet, SlideNotes
 
 
 class Slide(StrictModel):
@@ -87,32 +86,6 @@ class AlignmentDocument(StrictModel):
     alignment_provider: str = "openai_api"
     records: list[AlignmentRecord]
     unassigned_segment_ids: list[str]
-
-
-class NoteEvidence(StrictModel):
-    segment_id: str
-    start_s: float = Field(ge=0)
-    end_s: float = Field(gt=0)
-
-
-class NoteBullet(StrictModel):
-    text: str
-    evidence: list[NoteEvidence] = Field(min_length=1)
-    exam_critical: bool
-
-
-class SlideNotes(StrictModel):
-    slide_number: int = Field(ge=1)
-    status: Literal["notes_added", "no_additional_content", "uncertain_alignment"]
-    bullets: list[NoteBullet]
-
-    @model_validator(mode="after")
-    def status_matches_content(self):
-        if self.status == "notes_added" and not self.bullets:
-            raise ValueError("notes_added requires a bullet")
-        if self.status == "no_additional_content" and self.bullets:
-            raise ValueError("no_additional_content cannot contain bullets")
-        return self
 
 
 class NotesDocument(StrictModel):

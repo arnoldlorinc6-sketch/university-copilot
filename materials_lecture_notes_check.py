@@ -236,6 +236,34 @@ class LectureNotesChecks(unittest.TestCase):
         self.assertNotEqual(called, [threading.get_ident()])
         self.assertIn("ChatGPT connected", controller.status)
 
+    def test_start_refreshes_connections_before_gating(self):
+        from companion.ai import AIAvailability
+        state = AIAvailability.for_testing()
+        connected = AIAvailability.for_testing(chatgpt=True, api=True).registry
+        state._detector = lambda: connected
+        controller = LectureNoteController(self.root, pipeline_factory=FakePipeline,
+                                           ai_availability=state)
+        self.addCleanup(controller.close)
+        controller.sync_bundle("lecture", self.bundle())
+        self.assertTrue(controller.start())
+        self.pump(lambda: not controller.busy)
+        self.assertEqual(controller.status, "Annotated notes available.")
+
+    def test_missing_transcription_preserves_connected_reasoning_status(self):
+        from companion.ai import AIAvailability
+        state = AIAvailability.for_testing(chatgpt=True, api=False)
+        controller = LectureNoteController(self.root, pipeline_factory=FakePipeline,
+                                           ai_availability=state)
+        self.addCleanup(controller.close)
+        self.assertFalse(controller.start())
+        self.assertIn("Audio transcription is unavailable", controller.status)
+        self.assertNotIn("AI connection required", controller.status)
+        view = MaterialsView()
+        self.addCleanup(view.close)
+        view.service = FakeService(controller)
+        view._render_notes()
+        self.assertIn("Audio transcription is unavailable", view.note_ai_detail.text())
+
     def test_view_lists_all_parts_and_open_targets_generated_pdf(self):
         self.controller.sync_bundle("lecture", self.bundle())
         view = MaterialsView()

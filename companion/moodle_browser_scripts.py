@@ -6,6 +6,7 @@ MOODLE_ORIGIN = 'https://itc.semmelweis.hu'
 MOODLE_PATH = '/moodle/'
 IDP_ORIGIN = 'https://seka.semmelweis.hu'
 IDP_PATH = '/simplesaml/module.php/core/loginuserpass.php'
+IDP_PATHS = (IDP_PATH, '/simplesaml/module.php/core/loginuserpass')
 ACS_PATH = '/Shibboleth.sso/SAML2/POST'
 
 
@@ -14,7 +15,8 @@ def _helpers():
     const moodleOrigin = MOODLE_ORIGIN, idpOrigin = IDP_ORIGIN;
     const idpPath = IDP_PATH, moodlePath = MOODLE_PATH, acsPath = ACS_PATH;
     const here = new URL(location.href);
-    const idp = here.origin === idpOrigin && here.pathname === idpPath && !here.username && !here.password;
+    const allowedIdpPath = path => [idpPath, idpPath.replace(/\.php$/, '')].includes(path);
+    const idp = here.origin === idpOrigin && allowedIdpPath(here.pathname) && !here.username && !here.password;
     const moodle = here.origin === moodleOrigin && here.pathname.startsWith(moodlePath) && !here.username && !here.password;
     const visible = e => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
     const challenge = () => !!document.querySelector(
@@ -32,15 +34,20 @@ def _helpers():
         const users = document.querySelectorAll('input[name="username"]');
         const passwords = document.querySelectorAll('input[name="password"]');
         const states = document.querySelectorAll('input[name="AuthState"]');
-        if (users.length !== 1 || passwords.length !== 1 || states.length !== 1) return null;
+        if (users.length !== 1 || passwords.length !== 1 || states.length > 1) return null;
         const user = users[0], password = passwords[0], state = states[0], form = user.form;
-        if (!form || password.form !== form || state.form !== form || form.method.toLowerCase() !== 'post' ||
-            !['text', 'email'].includes(user.type) || password.type !== 'password' || state.type !== 'hidden' ||
-            !state.value || !visible(user) || !visible(password) || user.disabled || password.disabled ||
+        if (!form || password.form !== form || form.method.toLowerCase() !== 'post' ||
+            !['text', 'email'].includes(user.type) || password.type !== 'password' ||
+            (state && (state.form !== form || state.type !== 'hidden' || !state.value)) ||
+            !visible(user) || !visible(password) || user.disabled || password.disabled ||
             user.readOnly || password.readOnly || form.target && form.target !== '_self') return null;
         let action;
         try { action = new URL(form.action); } catch (_) { return null; }
-        if (action.origin !== idpOrigin || action.pathname !== idpPath || action.username || action.password) return null;
+        if (action.origin !== idpOrigin || !allowedIdpPath(action.pathname) || action.username || action.password) return null;
+        const queryStates = action.searchParams.getAll('AuthState');
+        if (queryStates.length > 1 || (queryStates.length && !queryStates[0]) ||
+            (!state && queryStates.length !== 1) ||
+            (state && queryStates.length && state.value !== queryStates[0])) return null;
         for (const input of form.querySelectorAll('input, select, textarea')) {
             if (input === user || input === password || input === state || input.disabled) continue;
             // SeKA's normal Login control is an image submit input.

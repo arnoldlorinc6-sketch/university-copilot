@@ -71,6 +71,25 @@ class PlanningCheck(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        from companion.ai import AIAvailability
+        provider_state = patch('companion.ai.availability._detect_registry',
+                               return_value=AIAvailability.for_testing(chatgpt=True).registry)
+        provider_state.start()
+        self.addCleanup(provider_state.stop)
+        model_setting = patch('planner.runtime.configured_plan_model', return_value='gpt-5.5')
+        model_setting.start()
+        self.addCleanup(model_setting.stop)
+        execution = patch('companion.ai.execution.ExecutionSession')
+        execution_factory = execution.start()
+        from agents.models.interface import Model
+        execution_factory.return_value.plan_model.return_value = Mock(spec=Model)
+        self.addCleanup(execution.stop)
+        compatibility = patch.dict(os.environ, {
+            'UNIVERSITY_COPILOT_BUILD_MODE': 'development',
+            'UNIVERSITY_COPILOT_ALLOW_DIRECT_REASONING': '1',
+            'UNIVERSITY_COPILOT_PLAN_PROVIDER': 'legacy_api'})
+        compatibility.start()
+        self.addCleanup(compatibility.stop)
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.fixture = Fixture()

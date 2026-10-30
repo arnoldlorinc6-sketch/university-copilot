@@ -25,6 +25,9 @@ class LectureNotePipeline:
     def __init__(self, config: PipelineConfig, *, transcriber=None, structured_adapter=None,
                  audio_tools: AudioTools | None = None):
         self.config = config
+        if transcriber is None:
+            from ai_runtime.execution import RoutedTranscriber
+            transcriber = RoutedTranscriber()
         self.transcriber = transcriber
         self.structured_adapter = structured_adapter or build_reasoning_provider(config.reasoning)
         self.audio_tools = audio_tools or AudioTools(config=config.ffmpeg)
@@ -34,6 +37,8 @@ class LectureNotePipeline:
 
     def run(self, slides_path, audio_paths, output_dir, options: RunOptions = RunOptions(), progress=None):
         def report(stage, cached=None):
+            if cached is True and hasattr(self.structured_adapter, 'stage_cached'):
+                self.structured_adapter.stage_cached(stage)
             if progress is not None:
                 progress(stage, cached)
         output = Path(output_dir)
@@ -71,7 +76,7 @@ class LectureNotePipeline:
             force=options.force_all or options.force_transcribe, debug_dir=output / "debug_windows")
         usage.transcription = (usage.transcription.model_copy(update={"cache_hit": True}) if transcript_cached
             else StageUsage(model=self.config.transcription.model,
-                provider="openai_api",
+                provider=str(transcript_usage.get('provider') or 'openai_api'),
                 request_count=int(transcript_usage.get("request_count", 0)),
                 input_tokens=int(transcript_usage.get("input_tokens", 0)),
                 output_tokens=int(transcript_usage.get("output_tokens", 0)),

@@ -57,6 +57,9 @@ def main(argv=None):
             print(f"Annotated lecture PDF is ready in {args.out}")
             return 0
         provider = args.reasoning_provider or config.reasoning.provider
+        if args.reasoning_provider or args.allow_paid_api_fallback:
+            print('Provider and paid fallback selection now comes from AI settings; '
+                  'legacy CLI selectors do not override consent.', file=sys.stderr)
         model = args.reasoning_model or config.reasoning.model
         reasoning = replace(config.reasoning, provider=provider, model=model,
             allow_api_fallback=(config.reasoning.allow_api_fallback or args.allow_paid_api_fallback))

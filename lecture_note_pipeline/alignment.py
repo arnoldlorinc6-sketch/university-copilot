@@ -23,35 +23,8 @@ CANDIDATE_CONTEXT = 1
 ANCHOR_CLUSTER_GAP = 3
 
 
-class PrimaryAlignmentRecord(StrictModel):
-    slide_number: int | None = Field(ge=1)
-    start_s: float | None = Field(ge=0)
-    end_s: float | None = Field(ge=0)
-    segment_ids: list[str]
-    status: Literal["aligned", "probable", "ambiguous", "unassigned"]
-    rationale: str
-
-
-class AlignmentResponse(StrictModel):
-    records: list[PrimaryAlignmentRecord]
-    unassigned_segment_ids: list[str]
-
-    @field_validator("records", mode="before")
-    @classmethod
-    def accept_saved_records_in_tests_and_migrations(cls, value):
-        return [item.model_dump(include=set(PrimaryAlignmentRecord.model_fields))
-                if isinstance(item, BaseModel) else item for item in value]
-
-
-class ChunkAssignment(StrictModel):
-    segment_id: str
-    slide_number: int | None = Field(ge=1)
-    status: Literal["aligned", "probable", "ambiguous", "unassigned"]
-    rationale: str
-
-
-class ChunkAlignmentResponse(StrictModel):
-    assignments: list[ChunkAssignment]
+from ai_contracts.lecture import (PrimaryAlignmentRecord, AlignmentResponse, ChunkAssignment,
+                                  ChunkAlignmentResponse, VisualFallbackResponse)
 
 
 class ChunkCache(StrictModel):
@@ -59,14 +32,6 @@ class ChunkCache(StrictModel):
     chunk: dict[str, Any]
     assignments: list[ChunkAssignment]
     usage: dict[str, Any]
-
-
-class VisualFallbackResponse(StrictModel):
-    slide_number: int = Field(ge=1)
-    segment_ids: list[str]
-    decision: Literal["belongs", "does_not_belong", "ambiguous"]
-    reason: str
-    visual_evidence: list[str]
 
 
 class VisualFallbackCache(StrictModel):
@@ -93,17 +58,10 @@ class VisualCandidate:
     next_context: dict | None
 
 
-INSTRUCTIONS = """Align every supplied transcript segment to the single best matching slide in this bounded lecture chunk.
-Use only the supplied slide text and transcript.
-Slide order is a strong prior, but recordings may start late, stay on a slide, skip slides, move rapidly, or briefly refer backward.
-Do not force speech onto a slide. Use aligned, probable, ambiguous, or unassigned. Use null slide_number for unassigned records.
-Use every supplied segment ID exactly once. Keep rationale short and evidence-based. Do not add outside knowledge."""
+from ai_contracts.lecture_prompts import ALIGNMENT_INSTRUCTIONS as INSTRUCTIONS
 
 
-VISUAL_INSTRUCTIONS = """Decide only whether the supplied transcript segments belong to the supplied slide.
-Use only the slide image, extracted slide text, transcript, and immediate neighboring alignment context.
-Neighboring alignment is context, not proof. Do not use outside subject knowledge and do not force a match.
-Return belongs, does_not_belong, or ambiguous. Keep the reason and visual evidence concise and auditable."""
+from ai_contracts.lecture_prompts import VISUAL_INSTRUCTIONS
 
 
 def alignment_fingerprint(slides: SlidesDocument, transcript: TranscriptDocument,
@@ -530,7 +488,9 @@ def apply_visual_fallback(slides: SlidesDocument, transcript: TranscriptDocument
     candidates = visual_candidates(first_pass, slides, transcript, config)
     if not candidates:
         return first_pass, usage
-    adapter = adapter or OpenAIAPIProvider()
+    if adapter is None:
+        from ai_runtime.execution import RoutedReasoning
+        adapter = RoutedReasoning()
     active_provider = provider_name(adapter)
     output = Path(output_path)
     cache_dir = output.parent / ".visual_alignment_cache"

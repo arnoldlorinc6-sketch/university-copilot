@@ -1,6 +1,6 @@
 """The verified requests/SimpleSAML/ACS flow, without diagnostic secret output."""
 import os
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -8,6 +8,31 @@ from dotenv import load_dotenv
 
 BASE = "https://itc.semmelweis.hu/moodle/"
 IDP = "https://seka.semmelweis.hu/simplesaml/module.php/core/loginuserpass.php"
+IDP_PATHS = (urlsplit(IDP).path, urlsplit(IDP).path.removesuffix('.php'))
+
+
+def login_submission(response):
+    """Validate SeKA's form and retain query-carried state in its action URL."""
+    soup = BeautifulSoup(response.text, 'html.parser')
+    user = soup.find('input', attrs={'name': 'username'})
+    form = user.find_parent('form') if user else None
+    if form is None or form.get('method', '').lower() != 'post':
+        raise MoodleError('Unrecognized SeKA login form.')
+    destination = urljoin(response.url, form.get('action', ''))
+    target, source, trusted = urlsplit(destination), urlsplit(response.url), urlsplit(IDP)
+    for endpoint in (source, target):
+        if (endpoint.scheme, endpoint.netloc) != (trusted.scheme, trusted.netloc) or endpoint.path not in IDP_PATHS:
+            raise MoodleError('Unexpected SeKA login destination.')
+    if len(form.select('input[name="username"]')) != 1 or len(form.select('input[name="password"]')) != 1:
+        raise MoodleError('Unrecognized SeKA login form.')
+    states = form.select('input[name="AuthState"]')
+    query_states = parse_qs(target.query, keep_blank_values=True).get('AuthState', [])
+    if len(states) > 1 or len(query_states) > 1:
+        raise MoodleError('Ambiguous SeKA authentication state.')
+    state = require_input(form, 'AuthState') if states else None
+    if (query_states and not query_states[0]) or (not state and not query_states) or (state and query_states and state != query_states[0]):
+        raise MoodleError('Missing or inconsistent SeKA authentication state.')
+    return destination, {'AuthState': state} if state else {}
 
 
 class MoodleError(RuntimeError):
@@ -53,10 +78,10 @@ def login(credentials=None):
     session = requests.Session()
     try:
         response = request(session, "GET", BASE + "auth/shibboleth/index.php")
-        soup = BeautifulSoup(response.text, "html.parser")
-        response = request(session, "POST", IDP, data={
+        destination, state_fields = login_submission(response)
+        response = request(session, "POST", destination, data={
             "username": username, "password": password,
-            "AuthState": require_input(soup, "AuthState"),
+            **state_fields,
         })
         username = password = None
         soup = BeautifulSoup(response.text, "html.parser")

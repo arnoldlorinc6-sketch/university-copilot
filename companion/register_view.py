@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt, QPoint, QTimer
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
     QComboBox, QLineEdit, QLabel, QPushButton, QListWidget, QListWidgetItem,
     QSplitter, QScrollArea, QFrame, QCheckBox, QSizePolicy)
+from companion.ui_components import heading, banner, set_button_role
 
 
 def label(value):
@@ -80,12 +81,28 @@ class RegisterView(QWidget):
         self._drafts = {}
         self._required_types = {}
         self._registered_subjects = {}
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.addWidget(label("Build an ordered plan. Only explicit review and arming authorizes scheduled Neptun registration."))
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName('contentScroll')
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_content = QWidget()
+        layout = QVBoxLayout(self.scroll_content)
+        layout.setContentsMargins(24, 22, 24, 28)
+        layout.setSpacing(14)
+        self.scroll.setWidget(self.scroll_content)
+        outer.addWidget(self.scroll)
+        layout.addWidget(heading('Register', 'Search courses, build the exact queue, then review and authorize the scheduled action.'))
+        warning, warning_layout = banner('warning')
+        warning_layout.addWidget(label("Human confirmation required · Registration never executes until the exact queue and time pass fresh preflight and you authorize it."))
+        layout.addWidget(warning)
         self.splitter = QSplitter()
         left, right = QWidget(), QWidget()
+        left.setProperty('uiRole', 'card')
+        right.setProperty('uiRole', 'card')
         ll, rl = QVBoxLayout(left), QVBoxLayout(right)
+        ll.addWidget(label('1 · Search courses'))
         self.filters = QWidget()
         form = QFormLayout(self.filters)
         self.term, self.kind, self.curriculum = QComboBox(), QComboBox(), QComboBox()
@@ -104,6 +121,7 @@ class RegisterView(QWidget):
         buttons = QHBoxLayout()
         self.load_button = QPushButton("Load catalogue")
         self.search_button = QPushButton("Search subjects")
+        set_button_role(self.search_button, 'primary')
         buttons.addWidget(self.load_button)
         buttons.addWidget(self.search_button)
         ll.addLayout(buttons)
@@ -117,7 +135,7 @@ class RegisterView(QWidget):
         self.result_layout.addStretch()
         self.results.setWidget(self.result_host)
         ll.addWidget(self.results, 1)
-        rl.addWidget(label("Selected registration plan"))
+        rl.addWidget(label("2 · Queue"))
         self.empty = label("No complete subjects selected. Expand a subject and finish its course selection to add it here.")
         rl.addWidget(self.empty)
         self.plan = QListWidget()
@@ -131,12 +149,15 @@ class RegisterView(QWidget):
         rl.addLayout(controls)
         from companion.registration_panel import RegistrationPanel
         self.registration_panel = RegistrationPanel()
-        rl.addWidget(self.registration_panel)
         self.splitter.addWidget(left)
         self.splitter.addWidget(right)
         self.splitter.setChildrenCollapsible(False)
         self.splitter.setSizes([720, 380])
-        layout.addWidget(self.splitter, 1)
+        self.splitter.setMinimumHeight(430)
+        layout.addWidget(self.splitter)
+        self.registration_panel.setProperty('uiRole', 'card')
+        layout.addWidget(self.registration_panel)
+        layout.addStretch()
         self.load_button.clicked.connect(self.load_catalogue)
         self.search_button.clicked.connect(self.search)
         self.query.returnPressed.connect(self.search)

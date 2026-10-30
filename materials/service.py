@@ -8,7 +8,8 @@ from academic.matching import binding_presentation
 from companion.calendar_api import CalendarReader
 from .models import MaterialTarget, LectureBundle, MESSAGES
 from .artifacts import ArtifactStore, bundle_key, lecture_key
-from .timeline import RangeStore, SemesterRange, SemesterReader, Timeline, weeks, occurrences
+from .timeline import (RangeStore, SemesterRange, SemesterReader, Timeline, weeks, occurrences,
+                       lecture_number_dates)
 from .range_reader import ExportIntervalReader
 from .lecture_notes import LectureNoteController
 
@@ -32,14 +33,15 @@ class MaterialsService(QObject):
     changed = Signal()
     closed = Signal()
 
-    def __init__(self, neptun, moodle, bindings, parent=None, root=None, binding_source=None):
+    def __init__(self, neptun, moodle, bindings, parent=None, root=None, binding_source=None,
+                 ai_availability=None):
         super().__init__(parent)
         self._neptun, self._moodle, self._bindings = neptun, moodle, bindings
         self._binding_source = binding_source
         self._resolving_bindings = False
         self.subject_status = 'idle'
         self.root, self.ranges = root, RangeStore(root)
-        self.lecture_notes = LectureNoteController(root, self)
+        self.lecture_notes = LectureNoteController(root, self, ai_availability=ai_availability)
         self.terms, self.subjects = (), ()
         self.term = self.selected_id = ''
         self.interval = None
@@ -316,6 +318,7 @@ class MaterialsService(QObject):
             return None
         occurrence = next((e for e in self.lecture_choices if e.source_event_id == self.occurrence_id), None)
         count = sum(e.start_local.date() == occurrence.start_local.date() for e in self.lecture_choices) if occurrence else 0
+        number_dates = lecture_number_dates(self.timeline, self.selected_id, self.interval, occurrence)
         b = self.binding
         return MaterialTarget(self.selected_id, self.selected.display_name, dict(self.terms)[self.term], self.term,
             b.binding_id + ':' + b.updated_at, b.moodle_course_id, *(self.week if not self.undated else (None, None)),
@@ -324,7 +327,7 @@ class MaterialsService(QObject):
             occurrence_end_local=occurrence.end_local if occurrence else None,
             neptun_course_id=occurrence.course_source_id if occurrence else '',
             course_code=occurrence.course_code if occurrence else '', course_type=occurrence.course_type if occurrence else '',
-            local_subject_id=b.binding_id)
+            local_subject_id=b.binding_id, number_dates=number_dates)
 
     def _selected_candidates(self, slide_id='', recording_id=''):
         if self.search_result is None:

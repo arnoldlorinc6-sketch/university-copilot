@@ -1,3 +1,4 @@
-# Optional recording acquisition only; never installed automatically.
+# Recording acquisition; included by desktop requirements.txt.
+# Standalone acquisition callers may install this file separately.
 # Same Playwright range as the supplied standalone acquisition package.
 playwright>=1.40,<2

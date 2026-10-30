@@ -1,0 +1,12 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+# Explicit dependency for the documented Uvicorn --env-file startup.
+python-dotenv>=1,<2
+SQLAlchemy>=2.0,<3
+# Shared schema contracts use the same Pydantic major version as the desktop.
+pydantic==2.13.4
+python-multipart>=0.0.20,<1
+openai>=2.0,<3
+mutagen>=1.47,<2
+# Bounded PNG/JPEG validation for structured visual reasoning.
+Pillow>=10,<13

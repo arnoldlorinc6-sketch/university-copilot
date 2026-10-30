@@ -1,9 +1,11 @@
 """Native subject workspace. Reads only Academic facade models and state."""
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QColor, QBrush
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QLabel,
     QComboBox, QPushButton, QListWidget, QListWidgetItem, QLineEdit, QTableWidget,
     QTableWidgetItem, QHeaderView)
+from companion.ui_components import heading, set_button_role
+from moodle_acquisition.parsing import normalized
 
 
 def label(text=''):
@@ -18,11 +20,16 @@ class AcademicView(QWidget):
         super().__init__(parent)
         self.service = None
         self._edit_binding = None
+        self._classes_expanded = self._tasks_expanded = True
         self._subject_rows = self._course_rows = self._class_rows = self._task_rows = None
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 24)
+        layout.setSpacing(12)
+        layout.addWidget(heading('Academic', 'Your registered subjects, classes, Moodle links and assignments.'))
         split = QSplitter()
         layout.addWidget(split)
         left = QWidget()
+        left.setProperty('uiRole', 'card')
         left_layout = QVBoxLayout(left)
         self.term = QComboBox()
         self.term.setAccessibleName('Academic term')
@@ -39,22 +46,28 @@ class AcademicView(QWidget):
         self.subject_status = label('Open Academic after signing in to load subjects.')
         left_layout.addWidget(self.subject_status)
         right = QWidget()
+        right.setProperty('uiRole', 'card')
         content = QVBoxLayout(right)
         self.heading = label('Select a subject')
         self.heading.setObjectName('title')
         content.addWidget(self.heading)
         self.binding_status = label()
+        self.binding_status.setProperty('uiRole', 'successBanner')
         content.addWidget(self.binding_status)
         self.change_link = QAction('Change linked Moodle course…', self)
         self.change_link.triggered.connect(self._edit_link)
         self.binding_status.addAction(self.change_link)
         self.binding_status.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        self.change_link_button = QPushButton('Change linked course…')
+        self.change_link_button.clicked.connect(self._edit_link)
+        content.addWidget(self.change_link_button, alignment=Qt.AlignmentFlag.AlignLeft)
         row = QHBoxLayout()
         self.candidates = QComboBox()
         self.candidates.setMinimumContentsLength(20)
         self.candidates.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.candidates.setAccessibleName('Moodle course for this subject')
         self.confirm = QPushButton('Confirm binding')
+        set_button_role(self.confirm, 'primary')
         self.remove = QPushButton('Remove binding')
         self.refresh_courses = QPushButton('Reload Moodle courses')
         row.addWidget(self.candidates, 1)
@@ -62,29 +75,45 @@ class AcademicView(QWidget):
         row.addWidget(self.remove)
         content.addLayout(row)
         content.addWidget(self.refresh_courses, alignment=Qt.AlignmentFlag.AlignLeft)
+        for widget in (self.candidates, self.confirm, self.remove, self.refresh_courses, self.change_link_button):
+            widget.hide()
         self.binding_message = label()
         content.addWidget(self.binding_message)
         week_row = QHBoxLayout()
         self.previous = QPushButton('Previous week')
         self.next = QPushButton('Next week')
         self.refresh_classes = QPushButton('Refresh classes')
+        self.class_toggle = QPushButton('^')
+        self.class_toggle.setAccessibleName('Collapse classes')
+        self.class_toggle.setToolTip('Collapse classes')
+        self.class_toggle.setFixedWidth(34)
+        set_button_role(self.class_toggle, 'quiet')
         self.week_label = label('Classes')
         week_row.addWidget(self.week_label, 1)
         for widget in (self.previous, self.next, self.refresh_classes):
             week_row.addWidget(widget)
+        week_row.addWidget(self.class_toggle)
         content.addLayout(week_row)
         self.class_status = label()
         content.addWidget(self.class_status)
         self.classes = self._table(('Date', 'Time', 'Course', 'Tutor', 'Location', 'Status'))
+        self.classes.setMinimumHeight(220)
         content.addWidget(self.classes, 1)
         task_row = QHBoxLayout()
         task_row.addWidget(label('Tasks'), 1)
         self.refresh_tasks = QPushButton('Refresh tasks')
+        self.task_toggle = QPushButton('^')
+        self.task_toggle.setAccessibleName('Collapse tasks')
+        self.task_toggle.setToolTip('Collapse tasks')
+        self.task_toggle.setFixedWidth(34)
+        set_button_role(self.task_toggle, 'quiet')
         task_row.addWidget(self.refresh_tasks)
+        task_row.addWidget(self.task_toggle)
         content.addLayout(task_row)
         self.task_status = label()
         content.addWidget(self.task_status)
         self.tasks = self._table(('Assignment', 'Opens', 'Due', 'Completion'))
+        self.tasks.setMinimumHeight(220)
         content.addWidget(self.tasks, 1)
         split.addWidget(left)
         split.addWidget(right)
@@ -100,6 +129,8 @@ class AcademicView(QWidget):
         self.next.clicked.connect(lambda: self.service.change_week(1) if self.service else None)
         self.refresh_classes.clicked.connect(self._refresh_classes)
         self.refresh_tasks.clicked.connect(self._refresh_tasks)
+        self.class_toggle.clicked.connect(self._toggle_classes)
+        self.task_toggle.clicked.connect(self._toggle_tasks)
         self.candidates.currentIndexChanged.connect(self._buttons)
         self._buttons()
 
@@ -115,13 +146,42 @@ class AcademicView(QWidget):
         return table
 
     @staticmethod
-    def _fill(table, rows):
+    def _fill(table, rows, backgrounds=()):
         table.setRowCount(len(rows))
         for i, row in enumerate(rows):
             for j, text in enumerate(row):
                 item = QTableWidgetItem(text)
                 item.setToolTip(text)
+                if i < len(backgrounds) and backgrounds[i] is not None:
+                    item.setBackground(QBrush(backgrounds[i]))
                 table.setItem(i, j, item)
+
+    @staticmethod
+    def _class_background(course_type):
+        kind = normalized(course_type).strip()
+        if kind in ('gyakorlat', 'practice', 'seminar'):
+            return QColor(68, 154, 214, 46)
+        if kind in ('eloadas', 'lecture'):
+            return QColor(61, 170, 101, 46)
+        return None
+
+    def _toggle_classes(self):
+        self._classes_expanded = not self._classes_expanded
+        self.class_status.setVisible(self._classes_expanded)
+        self.classes.setVisible(self._classes_expanded)
+        self.class_toggle.setText('^' if self._classes_expanded else 'ˇ')
+        action = 'Collapse' if self._classes_expanded else 'Expand'
+        self.class_toggle.setAccessibleName(action + ' classes')
+        self.class_toggle.setToolTip(action + ' classes')
+
+    def _toggle_tasks(self):
+        self._tasks_expanded = not self._tasks_expanded
+        self.task_status.setVisible(self._tasks_expanded)
+        self.tasks.setVisible(self._tasks_expanded)
+        self.task_toggle.setText('^' if self._tasks_expanded else 'ˇ')
+        action = 'Collapse' if self._tasks_expanded else 'Expand'
+        self.task_toggle.setAccessibleName(action + ' tasks')
+        self.task_toggle.setToolTip(action + ' tasks')
 
     def bind(self, service):
         self.service = service
@@ -211,6 +271,7 @@ class AcademicView(QWidget):
         self.remove.hide()  # Corrections replace a link directly; no remove/re-auto-link loop.
         self.refresh_courses.setVisible(phase in ('manual', 'error') or s.course_status.status == 'error' or editing)
         self.change_link.setEnabled(phase == 'linked')
+        self.change_link_button.setVisible(phase == 'linked' and not editing)
         self.binding_message.setVisible(phase != 'linked' or editing)
         suggested = {c.course_id for c in s.suggest_bindings()}
         key = (s.selected_id, s.courses, binding, tuple(sorted(suggested)))
@@ -232,7 +293,8 @@ class AcademicView(QWidget):
             self._class_rows = s.classes.items
             self._fill(self.classes, [(e.start_local.strftime('%a %d %b'), e.start_local.strftime('%H:%M') + '–' + e.end_local.strftime('%H:%M'),
                 e.course_type + ' ' + e.course_code, e.tutor_display, e.location_display,
-                ' · '.join(x for x in ('Online' if e.is_online else '', 'Waiting list' if e.waiting_list else '') if x)) for e in s.classes.items])
+                ' · '.join(x for x in ('Online' if e.is_online else '', 'Waiting list' if e.waiting_list else '') if x)) for e in s.classes.items],
+                [self._class_background(e.course_type) for e in s.classes.items])
         self.task_status.setText(s.tasks.message)
         if self._task_rows != s.tasks.items:
             self._task_rows = s.tasks.items

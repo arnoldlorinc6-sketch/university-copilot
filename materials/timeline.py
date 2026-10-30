@@ -145,3 +145,21 @@ def occurrences(timeline, subject_id, start, end):
     return tuple(e for e in timeline.events if e.subject_source_id == subject_id
                  and start <= e.start_local.date() <= end
                  and normalized(e.course_type).strip() in ('elmelet', 'lecture', 'eloadas'))
+
+
+def lecture_number_dates(timeline, subject_id, interval, selected=None):
+    """Build a session-local lecture-number/date map from live Calendar events."""
+    if interval is None or selected is None:
+        return ()
+    if timeline.coverage and any(item.status != 'complete' for item in timeline.coverage):
+        return ()
+    rows = list(occurrences(timeline, subject_id, interval.start, interval.end))
+    course_id = getattr(selected, 'course_source_id', '')
+    course_code = getattr(selected, 'course_code', '')
+    narrowed = [e for e in rows if course_id and getattr(e, 'course_source_id', '') == course_id]
+    if not narrowed:
+        narrowed = [e for e in rows if course_code and getattr(e, 'course_code', '') == course_code]
+    if narrowed:
+        rows = narrowed
+    rows.sort(key=lambda e: (e.start_local, e.source_event_id))
+    return tuple((index, event.start_local.date()) for index, event in enumerate(rows, 1))

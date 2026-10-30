@@ -10,6 +10,7 @@ import re
 from PySide6.QtCore import QObject, QThread, Signal
 
 from .artifacts import ArtifactStore
+from companion.ai import FeatureCapability
 
 
 PDF_SUFFIXES = {".pdf"}
@@ -132,6 +133,10 @@ class _LectureNoteWorker(QThread):
             if self.preflight_auth:
                 self.auth_factory().access_token(interactive=False)
             pipeline = self.pipeline_factory()
+            adapter = getattr(pipeline, 'structured_adapter', None)
+            session = getattr(adapter, 'session', None)
+            if session is not None and hasattr(session, 'on_route'):
+                session.on_route = lambda value: self.stage_changed.emit(self.current_stage, value)
             paths = pipeline.run(self.inputs.pdf, list(self.inputs.audio), self.output,
                                  progress=self._stage)
             self._stage("creating_annotated_pdf")
@@ -148,8 +153,15 @@ class _LectureNoteWorker(QThread):
 class LectureNoteController(QObject):
     changed = Signal()
 
-    def __init__(self, root=None, parent=None, pipeline_factory=None, auth_factory=None):
+    def __init__(self, root=None, parent=None, pipeline_factory=None, auth_factory=None,
+                 ai_availability=None):
         super().__init__(parent)
+        if ai_availability is None:
+            from companion.ai_availability import AIAvailability
+            # An injected pipeline is an explicit offline/test execution path.
+            ai_availability = (AIAvailability.for_testing(chatgpt=True, api=True)
+                               if pipeline_factory is not None else AIAvailability.detect())
+        self.ai_availability = ai_availability
         self.root = ArtifactStore(root).root
         self.inputs = LectureNoteInputState()
         self.status = "Choose a PDF and one or more recordings."
@@ -157,15 +169,18 @@ class LectureNoteController(QObject):
         self.auth_required = False
         self._folder_name = ""
         self._worker = None
-        self._preflight_auth = pipeline_factory is None
+        self._preflight_auth = False  # Auth is stage-local; API-only/cached jobs need no ChatGPT.
         self._pipeline_factory = pipeline_factory or self._default_pipeline
         self._auth_factory = auth_factory or self._default_auth
 
     @staticmethod
     def _default_pipeline():
         from lecture_note_pipeline.config import load_config
+        from companion.ai.execution import ExecutionSession, RoutedReasoning, RoutedTranscriber
         from lecture_note_pipeline.pipeline import LectureNotePipeline
-        return LectureNotePipeline(load_config())
+        session = ExecutionSession()
+        return LectureNotePipeline(load_config(), transcriber=RoutedTranscriber(session),
+                                   structured_adapter=RoutedReasoning(session))
 
     @staticmethod
     def _default_auth():
@@ -175,6 +190,37 @@ class LectureNoteController(QObject):
     @property
     def busy(self):
         return self._worker is not None
+
+    def ai_available(self):
+        cached_transcript = False
+        cached_stages = set()
+        try:
+            if not self.inputs.validate():
+                cached_transcript = (self._output_dir() / "transcript.json").is_file()
+                from companion.ai import FeatureStage
+                for name, stage in [('alignment.json', FeatureStage.LECTURE_TEXT_REASONING),
+                                    ('notes.json', FeatureStage.LECTURE_VISUAL_REASONING)]:
+                    if cached_transcript and (self._output_dir() / name).is_file() and (self._output_dir() / 'notes.json').is_file():
+                        cached_stages.add(stage)
+        except (OSError, ValueError, TypeError):
+            pass
+        return self.ai_availability.feature_available(
+            FeatureCapability.LECTURE_NOTES,
+            cached_transcript=cached_transcript, cached_stages=frozenset(cached_stages),
+            visual_reasoning_required=False)
+
+    def ai_unavailable_message(self):
+        from companion.ai import FeatureStage
+        if not any(provider.available for provider in self.ai_availability.registry.providers()):
+            return ("AI connection required for lecture notes. You can still find and download "
+                    "materials. Connect AI to transcribe recordings and generate lecture notes.")
+        route = self.ai_availability.route(FeatureCapability.LECTURE_NOTES)
+        transcription = route.for_stage(FeatureStage.LECTURE_TRANSCRIPTION)
+        if transcription is not None and not transcription.available:
+            return ("Audio transcription is unavailable. Connect or refresh Copilot API in AI settings. "
+                    "Your ChatGPT connection is separate and does not transcribe audio.")
+        return ("Lecture-note reasoning is unavailable. Connect ChatGPT or Copilot API in AI settings. "
+                "You can still find and download materials.")
 
     def sync_bundle(self, context, bundle, target=None):
         from .artifacts import lecture_notes_folder_name
@@ -240,6 +286,11 @@ class LectureNoteController(QObject):
     def start(self):
         if self.busy:
             return False
+        self.ai_availability.refresh()
+        if not self.ai_available():
+            self.status = self.ai_unavailable_message()
+            self.changed.emit()
+            return False
         error = self.inputs.validate()
         if error:
             self.status = error
@@ -274,13 +325,28 @@ class LectureNoteController(QObject):
 
     def _stage(self, stage, cached):
         label = STAGE_LABELS.get(stage, "Processing lecture")
+        if isinstance(cached, dict):
+            if cached.get('cached'):
+                self.status = label + ' - using cached result'
+            elif cached.get('billing_domain') == 'copilot_api':
+                self.status = label + ' - Copilot API (uses Copilot Credits)' + (
+                    ' - authorized fallback' if cached.get('fallback') else '')
+            elif cached.get('provider') == 'chatgpt_plan':
+                self.status = label + ' - ChatGPT'
+            else:
+                self.status = label
+            self.changed.emit()
+            return
         self.status = label + (" - using cached result" if cached is True else "")
         self.changed.emit()
 
     def _success(self, output):
         if output is None:
+            self.ai_availability.refresh()
             self.auth_required = False
-            self.status = "ChatGPT connected. Press Transcribe to continue."
+            self.status = ("ChatGPT connected. Press Transcribe to continue."
+                           if self.ai_available() else
+                           "AI setup is incomplete. Lecture-note processing is still unavailable.")
         else:
             self.output_path = Path(output)
             self.status = "Annotated notes available."

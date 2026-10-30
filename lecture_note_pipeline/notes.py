@@ -17,30 +17,14 @@ from .providers import OpenAIAPIProvider, provider_name
 POLICY_VERSION = "notes-v5-adjacent-dedup"
 
 
-class NotesResponse(StrictModel):
-    slides: list[SlideNotes]
+from ai_contracts.lecture import NotesResponse
 
 
-INSTRUCTIONS = """Create compact Hungarian lecture notes using only the supplied slide text and aligned transcript evidence.
-The slide is the backbone. Aim for high precision and substantially higher recall of useful lecturer additions.
+from ai_contracts.lecture_prompts import NOTES_INSTRUCTIONS as INSTRUCTIONS
 
-For every spoken factual proposition, ask: did the lecturer add academic or explanatory knowledge that a student would not obtain simply by reading the slide as written? Include it when the answer is yes. A concept, expression, formula, heading, term, or keyword merely appearing on the slide does NOT make the lecturer's related explanation redundant. Information is redundant only when the slide already explicitly communicates essentially the same factual proposition.
+from ai_contracts.lecture_prompts import EVIDENCE_INSTRUCTIONS
 
-Include concise, evidence-supported additions such as definitions; explanations; mechanisms; reasoning and causal relationships; interpretations of formulas, signs, symbols, or terms; conditions; assumptions; limitations; exceptions; distinctions; comparisons; clarifications; implications; applications; misconceptions; lecturer emphasis; exam-important remarks; useful factual examples; consequences; and factual elaboration of terse slide bullets. A formula alone does not make its interpretation redundant. A heading alone does not make its definition, mechanism, practical value, or conditions redundant.
-
-Exclude personal anecdotes and stories without academic value, jokes, filler, administrative or course-logistics remarks, generic motivation, repetition without added meaning, and a verbal restatement of the same fact already explicitly written on the slide. Do not add textbook/model knowledge, outside knowledge, speculative reconstruction, or silent corrections of the lecturer. This is note extraction, not a transcript.
-
-Keep each bullet short. Capture distinct factual additions as separate concise bullets; merge only genuinely identical ideas, and do not compress a definition, condition, and exception into one vague summary. Preserve explicit exam-critical remarks such as 'ezt tudni kell', 'vizsgán', 'fontos', and 'meg kell tanulni'.
-
-Do not repeat the same factual proposition on multiple slides, even when the same boundary segment is available to both; place it on the slide that best matches it.
-
-Empty notes are valid. If audio evidence or alignment is unclear, omit the unsupported factual claim or use uncertain_alignment; never invent the missing knowledge. Every bullet must have at least one supplied segment as evidence and must use that segment's exact start/end times. Return exactly one result for every requested slide."""
-
-EVIDENCE_INSTRUCTIONS = """
-For each slide, allowed_evidence_ids is the complete legal citation list. Cite only IDs from that slide's list and never invent an ID. The list can include an immediately adjacent transcript window from the previous or next slide when it crosses a real slide boundary; use such evidence only when its factual content is relevant to the current slide."""
-
-REPAIR_INSTRUCTIONS = """Repair evidence citations in the supplied Hungarian lecture notes.
-Do not add or rewrite factual note content. Preserve every valid note and its exam-critical flag. For each affected slide, cite only IDs in allowed_evidence_ids. Replace an invalid citation only when an allowed transcript segment supports the existing statement; otherwise remove that note. Return exactly one result for every requested slide in the original order using the same schema."""
+from ai_contracts.lecture_prompts import REPAIR_INSTRUCTIONS
 
 
 class _EvidenceValidationError(StructuredOutputError):
@@ -268,7 +252,9 @@ def _combined_usage(first, second):
 def extract_notes(slides: SlidesDocument, transcript: TranscriptDocument, alignment: AlignmentDocument,
                   output_path: str | Path, config: NotesConfig, adapter=None, *, force=False):
     output = Path(output_path)
-    adapter = adapter or OpenAIAPIProvider()
+    if adapter is None:
+        from ai_runtime.execution import RoutedReasoning
+        adapter = RoutedReasoning()
     active_provider = provider_name(adapter)
     stage_fingerprint = notes_fingerprint(slides, transcript, alignment, config, active_provider)
     if not force and (cached := read_cached(output, NotesDocument, stage_fingerprint)) is not None:

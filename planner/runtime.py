@@ -136,13 +136,25 @@ def build_tools(service):
             get_registered_timetable_context, evaluate_schedule]
 
 
-async def run_chat(service, message, cancelled):
-    from agents import Agent, Runner, RunConfig, ModelSettings, OpenAIResponsesModel
-    from openai import AsyncOpenAI
-    model, key = configuration()
-    async with AsyncOpenAI(api_key=key, timeout=45, max_retries=0) as client:
+async def run_chat(service, message, cancelled, *, provider=None):
+    from agents import Agent, Runner, RunConfig, ModelSettings
+    from contextlib import AsyncExitStack
+    async with AsyncExitStack() as stack:
+        # An injected provider is a test/developer seam. Normal selection belongs
+        # exclusively to ExecutionSession/AIRouter, never environment flags.
+        if provider is not None:
+            provider.auth.access_token(interactive=False)
+            # Reuse the configured Plan model, without requiring an API key.
+            model = configured_plan_model()
+            execution_model = provider.agent_model(model)
+        else:
+            from companion.ai.execution import ExecutionSession
+            session = ExecutionSession()
+            stack.callback(session.close)
+            model = configured_plan_model()
+            execution_model = session.plan_model(model)
         agent = Agent(name='Planning Assistant', instructions=INSTRUCTIONS, tools=build_tools(service),
-                      model=OpenAIResponsesModel(model=model, openai_client=client),
+                      model=execution_model,
                       model_settings=ModelSettings(parallel_tool_calls=False, store=False))
         context = service.context.model_dump(mode='json') if service.context else None
         agent.instructions += '\nConfirmed application context: ' + json.dumps(context)
@@ -175,3 +187,22 @@ async def run_chat(service, message, cancelled):
                     await task
                 except asyncio.CancelledError:
                     pass
+
+
+def direct_plan_enabled():
+    return (os.getenv('UNIVERSITY_COPILOT_BUILD_MODE', 'development').casefold() == 'development'
+            and os.getenv('UNIVERSITY_COPILOT_ALLOW_DIRECT_REASONING', '').casefold() in {'1', 'true', 'yes'})
+
+
+def configured_plan_model():
+    """App-owned ChatGPT model; never borrow the legacy API client's model."""
+    from lecture_note_pipeline.config import ReasoningConfig
+    try:
+        settings = (json.loads(SETTINGS_PATH.read_text(encoding='utf-8'))
+                    if SETTINGS_PATH.exists() else {})
+        model = settings.get('chatgpt_model', ReasoningConfig().model)
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError()
+        return model.strip()
+    except (OSError, AttributeError, ValueError, TypeError):
+        raise ValueError('The Plan ChatGPT model setting is invalid. Check AI settings.') from None

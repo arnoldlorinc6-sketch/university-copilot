@@ -34,6 +34,8 @@ class MaterialTarget:
     # Locally generated and persisted by Academic's BindingStore.  Live Neptun
     # subject identifiers are deliberately excluded from durable artifact IDs.
     local_subject_id: str = ''
+    # Rebuilt from the current live Calendar; never a durable Neptun identity.
+    number_dates: tuple[tuple[int, date], ...] = ()
 
 
 @dataclass(frozen=True)

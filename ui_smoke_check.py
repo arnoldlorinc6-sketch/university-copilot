@@ -76,7 +76,7 @@ class UiSmokeCheck(unittest.TestCase):
         self.assertNotIn("neptun_api", sys.modules)
         window.close()
 
-    def test_floating_navigation_fills_surface_and_survives_resize(self):
+    def test_fixed_header_navigation_and_collapsible_sidebar_survive_resize(self):
         with patch.object(QWebEngineView, 'load'):
             window = MainWindow()
         self.addCleanup(window.close)
@@ -87,14 +87,19 @@ class UiSmokeCheck(unittest.TestCase):
             for name in ('Neptun', 'Moodle', 'Copilot'):
                 window.surface_buttons[name].click()
                 self.app.processEvents()
-                shell = window.centralWidget()
-                nav = window.navigation
-                self.assertEqual(window.pages.geometry(), shell.rect())
-                self.assertLessEqual(abs(nav.geometry().center().x() - shell.rect().center().x()), 1)
-                self.assertEqual(nav.y(), 6)
-                self.assertTrue(nav.isVisible())
-                hit = shell.childAt(nav.geometry().center())
-                self.assertTrue(hit is nav or nav.isAncestorOf(hit))
+                self.assertTrue(window.header.isVisible())
+                self.assertTrue(window.navigation.isVisible())
+                self.assertGreater(window.pages.height(), 0)
+        window.surface_buttons['Copilot'].click()
+        window.tabs.setCurrentIndex(3)
+        selected = window.tabs.currentIndex()
+        window.sidebar_toggle.click()
+        self.assertEqual(window.sidebar.width(), 64)
+        self.assertEqual(window.tabs.currentIndex(), selected)
+        self.assertEqual([b.text() for b in window.sidebar_buttons], list('KPRAM'))
+        window.sidebar_toggle.click()
+        self.assertEqual(window.sidebar.width(), 200)
+        self.assertEqual(window.tabs.currentIndex(), selected)
         self.assertFalse(hasattr(window.neptun, 'copilot'))
 
     def test_moodle_controls_only_when_connection_needs_attention(self):

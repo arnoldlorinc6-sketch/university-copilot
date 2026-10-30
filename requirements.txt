@@ -4,6 +4,8 @@ PySide6>=6.7,<6.12
 requests>=2.31,<3
 python-dotenv>=1,<2
 beautifulsoup4>=4.12,<5
+# Materials recording downloads use Playwright with the existing Microsoft Edge.
+-r requirements-kaltura.txt
 tzdata>=2025.2,<2028
 truststore>=0.9,<1
 # Match the installed Research Assistant runtime (2026-09-12).
@@ -12,5 +14,12 @@ openai==2.50.0
 pydantic==2.13.4
 PyYAML==6.0.3
 PyMuPDF>=1.24,<2
-cryptography>=42,<47
+# ChatGPT-plan JWT verification; includes the tested 50.0.1 runtime.
+cryptography>=42,<51
 pywin32>=306; sys_platform == "win32"
+# Optional Neptun TOTP QR import; confirmed seeds use Windows Credential Manager.
+pyotp>=2.9,<3
+opencv-python>=4.10,<6
+zxing-cpp>=2.3,<3
+# Used to generate synthetic QR fixtures; Pillow is provided by this extra.
+qrcode[pil]>=8,<9

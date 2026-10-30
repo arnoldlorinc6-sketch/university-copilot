@@ -139,7 +139,7 @@ class ClientTests(unittest.TestCase):
         # Runtime sentinels are synthetic, never captured live authentication material.
         session = factory.return_value
         session.request.side_effect = [
-            response('<input name="AuthState" value="synthetic">'),
+            response('<form method="post"><input name="username"><input name="password"><input name="AuthState" value="synthetic"></form>', url='https://seka.semmelweis.hu/simplesaml/module.php/core/loginuserpass.php'),
             response('<form action="https://itc.semmelweis.hu/Shibboleth.sso/SAML2/POST"><input name="SAMLResponse" value="synthetic"><input name="RelayState" value="synthetic"></form>'),
             response(), response(LOGGED_IN),
         ]
