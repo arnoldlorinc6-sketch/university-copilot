@@ -136,6 +136,8 @@ class NeptunBrowser(QWidget):
             self.login_overlay.raise_()
 
     def shutdown(self):
+        if hasattr(self, 'mandatory_messages'):
+            self.mandatory_messages.close()
         if self.browser is not None:
             self.browser.stop()
             # Delete the page before its separate profile, including on app exit.

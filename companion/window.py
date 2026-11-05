@@ -202,6 +202,10 @@ class MainWindow(QMainWindow):
     def attach_login(self, coordinator):
         from companion.controller import SessionController
         if isinstance(coordinator.api, SessionController):
+            if self.neptun.browser is not None:
+                from companion.mandatory_messages_ui import MandatoryMessagesUI
+                self.neptun.mandatory_messages = MandatoryMessagesUI(
+                    self.neptun, coordinator.api, coordinator.browser)
             self._academic_api = coordinator.api
             self._attach_academic()
         if hasattr(coordinator.api, "catalogue"):
