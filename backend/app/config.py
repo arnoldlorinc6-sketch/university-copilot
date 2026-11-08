@@ -7,7 +7,7 @@ from .reasoning_config import ReasoningSettings
 
 @dataclass(frozen=True)
 class BackendSettings:
-    database_url: str = "sqlite:///./backend/university_copilot_dev.db"
+    database_url: str = field(default="sqlite:///./backend/university_copilot_dev.db", repr=False)
     service_version: str = "phase5b"
     device_token_days: int | None = 365
     openai_api_key: str | None = field(default=None, repr=False)
@@ -21,19 +21,66 @@ class BackendSettings:
     transcription_pricing_version: str = "unconfigured"
     transcription_reservation_hours: int = 2
     reasoning: ReasoningSettings = field(default_factory=ReasoningSettings)
+    environment: str = 'development'
+    public_url: str | None = None
+    temp_directory: str | None = None
+    ai_execution_enabled: bool = True
+    deployment_label: str = 'local'
+
+    def validate(self):
+        from .deployment import validate_settings, BackendConfigurationError
+        try:
+            validate_settings(self)
+        except BackendConfigurationError:
+            raise
+        except Exception:
+            raise BackendConfigurationError('Invalid backend configuration; check required environment settings.') from None
 
     @property
     def transcription_available(self) -> bool:
-        return bool(self.openai_api_key and self.transcription_credits_per_minute > 0)
+        return bool(self.ai_execution_enabled and self.openai_api_key and self.transcription_credits_per_minute > 0)
 
     @classmethod
     def from_env(cls) -> "BackendSettings":
+        from .deployment import BackendConfigurationError
+        environment = os.getenv('UNIVERSITY_COPILOT_BACKEND_ENV', 'development')
+        try:
+            settings = cls._from_env(environment)
+            settings.validate()
+            return settings
+        except BackendConfigurationError:
+            raise
+        except Exception:
+            if environment != 'development':
+                raise BackendConfigurationError('Invalid production backend configuration; check required environment settings.') from None
+            raise
+
+    @classmethod
+    def _from_env(cls, environment):
+        from .deployment import BackendConfigurationError
+        enabled = os.getenv('UNIVERSITY_COPILOT_AI_EXECUTION_ENABLED', '1')
+        if enabled not in {'0', '1'}:
+            raise BackendConfigurationError('UNIVERSITY_COPILOT_AI_EXECUTION_ENABLED must be 0 or 1.')
+        if environment == 'production':
+            # Development historically disables malformed pricing. Hosted startup
+            # must reject malformed JSON, including otherwise-ignored stage overrides.
+            import json
+            for name in ('PRICING_JSON', 'STAGE_MODELS_JSON'):
+                value = json.loads(os.getenv('UNIVERSITY_COPILOT_REASONING_' + name, '{}'))
+                if not isinstance(value, dict):
+                    raise ValueError()
         raw_days = os.getenv("UNIVERSITY_COPILOT_DEVICE_TOKEN_DAYS", "365").strip()
         return cls(
+            ai_execution_enabled=enabled == '1',
+            deployment_label=os.getenv('UNIVERSITY_COPILOT_DEPLOYMENT_LABEL', 'local'),
+            environment=environment,
+            public_url=os.getenv('UNIVERSITY_COPILOT_PUBLIC_URL') or None,
+            temp_directory=os.getenv('UNIVERSITY_COPILOT_TEMP_DIRECTORY') or None,
             reasoning=ReasoningSettings.from_env(),
             database_url=os.getenv(
                 "UNIVERSITY_COPILOT_DATABASE_URL",
-                "sqlite:///./backend/university_copilot_dev.db",
+                (os.getenv('DATABASE_URL', '') if environment == 'production'
+                 else "sqlite:///./backend/university_copilot_dev.db"),
             ),
             service_version=os.getenv("UNIVERSITY_COPILOT_BACKEND_VERSION", "phase5b"),
             device_token_days=None if raw_days.lower() in {"", "none"} else int(raw_days),

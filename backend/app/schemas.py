@@ -46,6 +46,7 @@ class JobInfo(BaseModel):
     result: dict | None = None
     transcription: dict | None = None
     reasoning: dict | None = None
+    recovery: dict | None = None
 
 
 class CreditBalanceInfo(BaseModel):

@@ -65,7 +65,9 @@ def _begin_credit_write(session) -> None:
     owning user row in _lock_user and permits unrelated users concurrently.
     """
     if session.bind.dialect.name == "sqlite":
-        session.execute(text("BEGIN IMMEDIATE"))
+        connection = session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            session.execute(text("BEGIN IMMEDIATE"))
 
 
 def _lock_user(session, user_id: str) -> User:
@@ -158,7 +160,8 @@ def credit_balance(session, user_id: str) -> CreditBalance:
     reserved = session.scalar(select(func.coalesce(func.sum(CreditReservation.amount_reserved), 0)).where(
         CreditReservation.user_id == user_id,
         CreditReservation.status == "active",
-        or_(CreditReservation.expires_at.is_(None), CreditReservation.expires_at > now))) or 0
+        or_(CreditReservation.related_job_id.is_not(None),
+            CreditReservation.expires_at.is_(None), CreditReservation.expires_at > now))) or 0
     return CreditBalance(int(posted), int(reserved), int(posted) - int(reserved))
 
 
@@ -205,7 +208,7 @@ def _load_reservation_for_write(session, reservation_id: str) -> CreditReservati
     if reservation is None:
         raise CreditNotFound("Reservation not found")
     _lock_user(session, reservation.user_id)
-    if (reservation.status == "active" and reservation.expires_at is not None
+    if (reservation.status == "active" and reservation.related_job_id is None and reservation.expires_at is not None
             and _aware(reservation.expires_at) <= utcnow()):
         reservation.status = "expired"
         session.flush()
@@ -214,13 +217,14 @@ def _load_reservation_for_write(session, reservation_id: str) -> CreditReservati
 
 def settle_reservation(session, *, reservation_id: str, actual_amount: int,
                        idempotency_key: str, created_by: str | None = None,
-                       user_id: str | None = None):
+                       user_id: str | None = None, recovery_authorized=False):
     if isinstance(actual_amount, bool) or not isinstance(actual_amount, int) or actual_amount < 0:
         raise InvalidCreditOperation("Settlement amount must be a non-negative integer")
     if not idempotency_key or len(idempotency_key) > 200:
         raise InvalidCreditOperation("A bounded idempotency key is required")
     fingerprint = _fingerprint(reservation_id=reservation_id, actual_amount=actual_amount)
     reservation = _load_reservation_for_write(session, reservation_id)
+    _guard_paid_operation(session, reservation, recovery_authorized, actual_amount)
     if user_id is not None and reservation.user_id != user_id:
         raise CreditNotFound("Reservation not found")
     if reservation.status == "settled":
@@ -256,11 +260,12 @@ def settle_reservation(session, *, reservation_id: str, actual_amount: int,
 
 
 def release_reservation(session, *, reservation_id: str, idempotency_key: str,
-                        user_id: str | None = None):
+                        user_id: str | None = None, recovery_authorized=False):
     if not idempotency_key or len(idempotency_key) > 200:
         raise InvalidCreditOperation("A bounded idempotency key is required")
     fingerprint = _fingerprint(reservation_id=reservation_id)
     reservation = _load_reservation_for_write(session, reservation_id)
+    _guard_paid_operation(session, reservation, recovery_authorized, None)
     if user_id is not None and reservation.user_id != user_id:
         raise CreditNotFound("Reservation not found")
     if reservation.status == "released":
@@ -295,7 +300,16 @@ def reservation_history(session, user_id: str, *, offset=0, limit=100):
 
 
 def effective_reservation_status(reservation: CreditReservation) -> str:
-    if (reservation.status == "active" and reservation.expires_at is not None
+    if (reservation.status == "active" and reservation.related_job_id is None and reservation.expires_at is not None
             and _aware(reservation.expires_at) <= utcnow()):
         return "expired"
     return reservation.status
+
+
+def _guard_paid_operation(session, reservation, authorized, amount):
+    if authorized or reservation.related_job_id is None or reservation.status != 'active':
+        return
+    from .models import Job
+    job = session.get(Job, reservation.related_job_id)
+    if job and job.type in {'transcription', 'structured_text_reasoning', 'structured_visual_reasoning'}:
+        raise InvalidCreditOperation('Paid job reservation requires verified recovery evidence; use AI reconciliation tooling')

@@ -1,0 +1,13 @@
+# Deny by default: local env files, databases, sessions, recordings and artifacts
+# never enter the backend image build context, even if present beside source.
+**
+!requirements-backend.txt
+!backend/
+!backend/**/
+!backend/*.py
+!backend/**/*.py
+!backend/alembic.ini
+!backend/requirements-staging.txt
+!backend/Dockerfile
+!ai_contracts/
+!ai_contracts/*.py

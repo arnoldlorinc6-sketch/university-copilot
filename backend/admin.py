@@ -9,11 +9,13 @@ import argparse
 from datetime import timedelta
 from pathlib import Path
 import sys
+import json
+from dataclasses import replace
 
 from sqlalchemy import select
 
 from .app.config import BackendSettings
-from .app.db import initialize_schema, make_engine, make_session_factory, transaction
+from .app.db import prepare_schema, make_engine, make_session_factory, transaction
 from .app.models import DeviceSession, Invite, User
 from .app.credits import (ADMIN_ADJUSTMENT, CHARGEBACK_REVERSAL,
                           MANUAL_PURCHASE, PROMOTIONAL, REFUND, CreditError,
@@ -31,6 +33,26 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--database-url", help="Override UNIVERSITY_COPILOT_DATABASE_URL")
     commands = result.add_subparsers(dest="command", required=True)
     commands.add_parser('purge-reasoning-results')
+    inspect_ai = commands.add_parser('inspect-ai-jobs')
+    inspect_ai.add_argument('--limit', type=int, default=100)
+    reconcile_ai = commands.add_parser('reconcile-ai-jobs')
+    reconcile_ai.add_argument('--limit', type=int, default=100)
+    resolve = commands.add_parser('resolve-ai-job')
+    resolve.add_argument('--job', required=True)
+    resolve.add_argument('--decision', choices=('settle', 'release', 'waive_uncertain'), required=True)
+    resolve.add_argument('--credits', type=int, required=True)
+    resolve.add_argument('--reference', required=True)
+    resolve.add_argument('--reason', required=True)
+    resolve.add_argument('--evidence-reference', required=True)
+    resolve.add_argument('--evidence-kind', choices=('provider_metered_usage', 'provider_nonbillable_confirmation', 'operator_risk_acceptance'), required=True)
+    resolve.add_argument('--usage-basis', required=True)
+    resolve.add_argument('--usage-file', help='Small JSON file with metered usage; required for settlement')
+    resolve.add_argument('--actor', required=True)
+    resolve.add_argument('--confirm-execution-stopped', action='store_true')
+    resolve.add_argument('--cap-to-reservation', action='store_true', help='Explicitly waive evidenced service credits exceeding the hold; never debit more than reserved')
+    resolve.add_argument('--accept-unknown-provider-cost', action='store_true', help='Operator accepts unknown provider expense for an unrecoverable outcome; records no invented usage/cost')
+    audit = commands.add_parser('inspect-ai-resolutions')
+    audit.add_argument('--limit', type=int, default=100)
     create = commands.add_parser("create-user")
     create.add_argument("--name")
     create.add_argument("--email")
@@ -109,7 +131,11 @@ def main(argv=None) -> int:
     args = parser().parse_args(argv)
     settings = BackendSettings.from_env()
     database_url = args.database_url or settings.database_url
+    settings = replace(settings, database_url=database_url)
+    settings.validate()
     if args.command == "reset-dev-db":
+        if settings.environment != 'development':
+            raise SystemExit('reset-dev-db is forbidden in production')
         if not args.yes:
             raise SystemExit("Refusing to reset without --yes")
         path = _sqlite_path(database_url)
@@ -118,10 +144,44 @@ def main(argv=None) -> int:
         print(f"Reset development database: {path}")
         return 0
     engine = make_engine(database_url)
-    initialize_schema(engine)
+    prepare_schema(engine, settings)
     sessions = make_session_factory(engine)
     with transaction(sessions) as session:
-        if args.command == 'purge-reasoning-results':
+        if args.command == 'inspect-ai-jobs':
+            from .app.job_recovery import inspect_recovery
+            print(json.dumps(inspect_recovery(session, limit=args.limit)))
+        elif args.command == 'reconcile-ai-jobs':
+            from .app.job_recovery import reconcile_jobs
+            print(json.dumps(reconcile_jobs(sessions, limit=args.limit)))
+        elif args.command == 'resolve-ai-job':
+            from .app.job_recovery import resolve_job
+            usage = None
+            if args.usage_file:
+                try:
+                    with open(args.usage_file, 'rb') as stream:
+                        data = stream.read(8193)
+                    if len(data) > 8192:
+                        raise ValueError()
+                    usage = json.loads(data)
+                except Exception:
+                    raise SystemExit('Invalid bounded metering evidence file') from None
+            decision = resolve_job(session, job_id=args.job, decision=args.decision, amount=args.credits,
+                reference=args.reference, reason=args.reason, evidence_reference=args.evidence_reference,
+                evidence_kind=args.evidence_kind, usage_basis=args.usage_basis, usage=usage,
+                actor=args.actor, execution_stopped=args.confirm_execution_stopped,
+                cap_to_reservation=args.cap_to_reservation, accept_unknown_cost=args.accept_unknown_provider_cost)
+            print(json.dumps({'job_id': decision.job_id, 'decision': decision.decision,
+                              'charged_credits': decision.charged_credits,
+                              'calculated_credits': decision.calculated_credits, 'waived_credits': decision.waived_credits}))
+        elif args.command == 'inspect-ai-resolutions':
+            from .app.models import AIJobResolution
+            if not 1 <= args.limit <= 1000:
+                raise SystemExit('Limit must be 1..1000')
+            decisions = session.scalars(select(AIJobResolution).order_by(AIJobResolution.created_at).limit(args.limit))
+            print(json.dumps([{'job_id': d.job_id, 'decision': d.decision, 'charged_credits': d.charged_credits,
+                               'calculated_credits': d.calculated_credits, 'waived_credits': d.waived_credits,
+                               'created_at': d.created_at.isoformat()} for d in decisions]))
+        elif args.command == 'purge-reasoning-results':
             from .app.reasoning import purge_expired_results
             print(f'Expired reasoning results removed: {purge_expired_results(session)}')
         elif args.command == "create-user":

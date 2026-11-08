@@ -194,7 +194,8 @@ def test_failures_are_sanitized_and_never_blindly_retried(env, error, category, 
     response = submit(env)
     assert response.status_code == 201
     body = response.json()
-    assert body['status'] == 'failed' and body['reasoning']['failure_category'] == category
+    assert body['status'] == ('failed' if released else 'needs_reconciliation')
+    assert body['reasoning']['failure_category'] == category
     assert 'PRIVATE_PROVIDER_ERROR' not in response.text + caplog.text
     replay = submit(env).json()
     assert replay['id'] == body['id'] and len(app.state.reasoning_provider.calls) == 1
@@ -532,7 +533,9 @@ def test_additive_local_schema_upgrade_preserves_phase3_4_5a_records(tmp_path):
             provider='openai', model='gpt-transcribe', prompt_sha256='2' * 64,
             reservation_id=reservation_id, usage_json={'seconds': 1}, pricing_json={'actual_credits': 1}))
     with sessions.begin() as s:
-        settle_reservation(s, reservation_id=reservation_id, actual_amount=1, idempotency_key='legacy-settle')
+        # Seed historical pre-recovery state, not a current generic paid-job release path.
+        settle_reservation(s, reservation_id=reservation_id, actual_amount=1,
+                           idempotency_key='legacy-settle', recovery_authorized=True)
     engine.dispose()
     app = create_app(BackendSettings(database_url=url))
     try:

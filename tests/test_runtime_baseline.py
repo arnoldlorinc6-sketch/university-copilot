@@ -30,6 +30,8 @@ def declared_requirements(path):
     ('requirements-backend.txt', 'uvicorn', 'uvicorn'),
     ('requirements-backend.txt', 'mutagen', 'mutagen'),
     ('requirements-backend.txt', 'Pillow', 'PIL.Image'),
+    ('requirements-backend.txt', 'psycopg', 'psycopg'),
+    ('requirements-backend.txt', 'alembic', 'alembic'),
     ('requirements-dev.txt', 'pytest', 'pytest'),
 ])
 def test_runtime_dependency_is_declared_installed_and_importable(manifest, distribution, module):

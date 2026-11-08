@@ -4,6 +4,7 @@ from datetime import timedelta
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import shutil
@@ -12,13 +13,16 @@ import tempfile
 
 from fastapi import HTTPException, UploadFile
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from .credits import (IdempotencyConflict, InsufficientCredits, create_reservation,
-                      release_reservation, settle_reservation)
+                      InvalidCreditOperation)
 from .models import Job, TranscriptionJobDetail, utcnow
 from .transcription_pricing import price_transcription
 from .transcription_provider import (OpenAITranscriptionProvider, ProviderOutcomeUnknown,
                                      ProviderRejected)
+from .job_recovery import (register_execution, claim_dispatch, record_measurement,
+                           mark_uncertain, finish_execution)
 
 
 ALLOWED_SUFFIXES = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".aac", ".mp4"}
@@ -79,14 +83,14 @@ def inspect_duration_ms(path: Path) -> int:
     return value
 
 
-def save_upload(upload: UploadFile, *, limit: int):
+def save_upload(upload: UploadFile, *, limit: int, directory=None):
     suffix = Path(upload.filename or "").suffix.casefold()
     content_type = (upload.content_type or "application/octet-stream").casefold()
     if suffix not in ALLOWED_SUFFIXES or content_type not in ALLOWED_TYPES:
         raise HTTPException(status_code=415, detail="Unsupported transcription media type.")
     digest = hashlib.sha256()
     size = 0
-    temporary = tempfile.NamedTemporaryFile(prefix="uc-transcription-", suffix=suffix, delete=False)
+    temporary = tempfile.NamedTemporaryFile(prefix="uc-transcription-", suffix=suffix, delete=False, dir=directory)
     path = Path(temporary.name)
     try:
         while True:
@@ -141,7 +145,10 @@ def execute_transcription(*, app, user_id: str, upload: UploadFile,
         raise HTTPException(status_code=422, detail="A bounded idempotency key is required.")
     path = None
     try:
-        path, size, sha256 = save_upload(upload, limit=settings.transcription_max_upload_bytes)
+        upload_options = {'limit': settings.transcription_max_upload_bytes}
+        if settings.environment == 'production':
+            upload_options['directory'] = settings.temp_directory
+        path, size, sha256 = save_upload(upload, **upload_options)
         duration_ms = inspect_duration_ms(path)
         model = settings.transcription_model
         values = {
@@ -196,6 +203,7 @@ def execute_transcription(*, app, user_id: str, upload: UploadFile,
                     started_at=utcnow(),
                 )
                 session.add(detail)
+                register_execution(session, job, reservation)
                 session.commit()
                 job_id, reservation_id = job.id, reservation.id
                 logger.info("transcription job running", extra={
@@ -205,16 +213,23 @@ def execute_transcription(*, app, user_id: str, upload: UploadFile,
             except InsufficientCredits:
                 session.rollback()
                 raise HTTPException(status_code=402, detail="Insufficient Copilot Credits.") from None
-            except IdempotencyConflict:
+            except (IdempotencyConflict, IntegrityError):
                 session.rollback()
+                existing = session.scalar(select(TranscriptionJobDetail).where(
+                    TranscriptionJobDetail.user_id == user_id, TranscriptionJobDetail.idempotency_key == idempotency_key))
+                if existing and existing.request_fingerprint == request_fingerprint:
+                    return job_payload(session.get(Job, existing.job_id), existing)
                 raise HTTPException(status_code=409, detail="Idempotency key conflict.") from None
 
+        try:
+            token = claim_dispatch(factory, job_id, settings.transcription_timeout_seconds)
+        except InvalidCreditOperation:
+            raise HTTPException(status_code=409, detail='Job dispatch was cancelled; inspect its saved state.') from None
         try:
             response = provider.transcribe(path, model=model, language=language, prompt=prompt)
         except ProviderRejected as error:
             with factory() as session:
-                release_reservation(session, reservation_id=reservation_id,
-                                    idempotency_key="reject:" + job_id, user_id=user_id)
+                finish_execution(session, job_id, token=token, failure='provider_rejected', nonbillable=True)
                 job, detail = session.get(Job, job_id), session.get(TranscriptionJobDetail, job_id)
                 job.status = "failed"
                 detail.failure_category = "provider_rejected"
@@ -228,9 +243,10 @@ def execute_transcription(*, app, user_id: str, upload: UploadFile,
                 })
             raise HTTPException(status_code=502, detail="The transcription provider rejected the request.") from None
         except ProviderOutcomeUnknown as error:
+            mark_uncertain(factory, job_id, token)
             with factory() as session:
                 job, detail = session.get(Job, job_id), session.get(TranscriptionJobDetail, job_id)
-                job.status = "failed"
+                job.status = "needs_reconciliation"
                 detail.failure_category = "provider_outcome_unknown"
                 detail.failure_message = "The transcription provider outcome could not be confirmed."
                 detail.completed_at = utcnow()
@@ -242,9 +258,10 @@ def execute_transcription(*, app, user_id: str, upload: UploadFile,
                 })
             raise HTTPException(status_code=502, detail="The transcription provider outcome is unknown; no automatic retry was made.") from None
         except Exception:
+            mark_uncertain(factory, job_id, token)
             with factory() as session:
                 job, detail = session.get(Job, job_id), session.get(TranscriptionJobDetail, job_id)
-                job.status = "failed"
+                job.status = "needs_reconciliation"
                 detail.failure_category = "provider_outcome_unknown"
                 detail.failure_message = "The transcription provider outcome could not be confirmed."
                 detail.completed_at = utcnow()
@@ -256,11 +273,14 @@ def execute_transcription(*, app, user_id: str, upload: UploadFile,
                 })
             raise HTTPException(status_code=502, detail="The transcription provider outcome is unknown; no automatic retry was made.") from None
 
+        # Duration-based service pricing is already measured from the actual upload;
+        # record only safe numeric provider usage, never transcripts in recovery receipts.
+        safe_usage = {k: v for k, v in response.usage.items()
+                      if isinstance(k, str) and type(v) in (int, float, bool) and math.isfinite(v)}
+        record_measurement(factory, job_id, token, price.actual_credits,
+                           {**safe_usage, 'duration_ms': duration_ms})
         with factory() as session:
-            settle_reservation(session, reservation_id=reservation_id,
-                               actual_amount=price.actual_credits,
-                               idempotency_key="success:" + job_id,
-                               created_by="transcription-service", user_id=user_id)
+            finish_execution(session, job_id, token=token)
             job, detail = session.get(Job, job_id), session.get(TranscriptionJobDetail, job_id)
             job.status = "completed"
             job.result_json = {"text": response.text}

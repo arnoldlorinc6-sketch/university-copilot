@@ -16,16 +16,18 @@ from ai_contracts.capabilities import ProviderCapability
 from ai_contracts.reasoning import canonical_json, task_spec, validate_result
 from .ai_jobs import ProviderNotStarted, ProviderOutcomeUnknown, ProviderRejected
 from .credits import (IdempotencyConflict, InsufficientCredits, create_reservation,
-                      release_reservation, settle_reservation)
+                      InvalidCreditOperation)
 from .models import Job, ReasoningJobDetail, utcnow
 from .reasoning_pricing import ReasoningUsage, charge_for_usage, reservation_amount
 from .reasoning_provider import OpenAIReasoningProvider
+from .job_recovery import (register_execution, claim_dispatch, record_measurement,
+                           mark_uncertain, finish_execution)
 
 logger = logging.getLogger('university_copilot.reasoning')
 
 
 def capabilities(settings):
-    ready = lambda task: bool(settings.openai_api_key and settings.reasoning.price_for(task))
+    ready = lambda task: bool(settings.ai_execution_enabled and settings.openai_api_key and settings.reasoning.price_for(task))
     return {
         ProviderCapability.STRUCTURED_TEXT_REASONING.value: all(ready(t) for t in
             ('lecture_alignment', 'lecture_notes', 'lecture_notes_evidence_repair')),
@@ -142,7 +144,7 @@ def execute_reasoning(*, app, user_id, body, visual):
     if spec.visual != visual:
         raise HTTPException(status_code=422, detail='Task does not match reasoning endpoint.')
     model, price = config.model_for(body.task_type), config.price_for(body.task_type)
-    if not settings.openai_api_key or price is None:
+    if not settings.ai_execution_enabled or not settings.openai_api_key or price is None:
         raise HTTPException(status_code=503, detail='Backend reasoning capability is not configured.')
     if body.expected_model is not None and body.expected_model != model:
         raise HTTPException(status_code=422, detail='Requested model does not match server stage configuration.')
@@ -186,6 +188,7 @@ def execute_reasoning(*, app, user_id, body, visual):
                         'input_token_budget': config.max_input_tokens,
                         'max_output_tokens': config.max_output_tokens, 'actual_credits': None})
                 session.add(detail)
+                register_execution(session, job, reservation)
                 session.commit()
                 job_id, reservation_id = job.id, reservation.id
             except InsufficientCredits:
@@ -198,6 +201,10 @@ def execute_reasoning(*, app, user_id, body, visual):
                     return existing
                 raise HTTPException(status_code=409, detail='Reasoning idempotency conflict.') from None
         _log(job_id, user_id, model, 'running', reservation_id)
+        try:
+            token = claim_dispatch(factory, job_id, config.timeout_seconds)
+        except InvalidCreditOperation:
+            raise HTTPException(status_code=409, detail='Job dispatch was cancelled; inspect its saved state.') from None
         started = time.monotonic()
         response, failure, release = None, None, False
         try:
@@ -218,6 +225,7 @@ def execute_reasoning(*, app, user_id, body, visual):
             except (ValueError, TypeError):
                 failure = 'usage_unavailable'
             if failure is None:
+                record_measurement(factory, job_id, token, actual, usage.model_dump())
                 try:
                     if response.status != 'completed' or len(response.text.encode()) > config.max_output_tokens * 16:
                         raise ValueError('Incomplete or excessive structured output')
@@ -225,17 +233,17 @@ def execute_reasoning(*, app, user_id, body, visual):
                 except Exception:
                     failure = 'invalid_structured_output'
         elapsed = int((time.monotonic() - started) * 1000)
+        uncertain = failure in {'provider_outcome_unknown', 'usage_unavailable', 'usage_exceeds_reservation'}
+        if uncertain:
+            mark_uncertain(factory, job_id, token)
         with factory() as session:
             # Financial primitives must begin before ORM queries on SQLite.
             if release:
-                release_reservation(session, reservation_id=reservation_id,
-                                    idempotency_key='reasoning-release:' + job_id, user_id=user_id)
+                finish_execution(session, job_id, token=token, failure=failure, nonbillable=True)
             elif usage is not None and failure not in {'usage_exceeds_reservation', 'usage_unavailable'}:
-                settle_reservation(session, reservation_id=reservation_id, actual_amount=actual,
-                                   idempotency_key='reasoning-settle:' + job_id,
-                                   created_by='reasoning-service', user_id=user_id)
+                finish_execution(session, job_id, token=token, failure=failure)
             job, detail = session.get(Job, job_id), session.get(ReasoningJobDetail, job_id)
-            job.status = 'failed' if failure else 'completed'
+            job.status = 'needs_reconciliation' if uncertain else 'failed' if failure else 'completed'
             job.result_json = validated if not failure else None
             detail.failure_category = failure
             detail.completed_at = utcnow()

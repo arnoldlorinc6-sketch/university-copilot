@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import uuid
 
-from sqlalchemy import (JSON, CheckConstraint, DateTime, ForeignKey, Integer,
+from sqlalchemy import (JSON, CheckConstraint, DateTime, ForeignKey, Integer, BigInteger, Boolean,
                         String, Text, UniqueConstraint, event)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -181,6 +181,61 @@ class CreditLedgerEntry(Base):
     metadata_json: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     created_by: Mapped[str | None] = mapped_column(String(200))
+
+
+class AIJobExecution(Base):
+    """One durable dispatch fence/receipt per paid job; never stores provider inputs."""
+    __tablename__ = 'ai_job_executions'
+    __table_args__ = (
+        CheckConstraint("phase IN ('reserved','running','measured','completed','known_failed','needs_reconciliation','resolved')", name='ck_ai_execution_phase'),
+        CheckConstraint('measured_credits IS NULL OR measured_credits >= 0', name='ck_ai_measurement_nonnegative'),
+    )
+    job_id: Mapped[str] = mapped_column(ForeignKey('jobs.id'), primary_key=True)
+    reservation_id: Mapped[str] = mapped_column(ForeignKey('credit_reservations.id'), unique=True)
+    phase: Mapped[str] = mapped_column(String(30), index=True)
+    claim_token: Mapped[str | None] = mapped_column(String(36))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    measured_credits: Mapped[int | None] = mapped_column(BigInteger)
+    usage_json: Mapped[dict | None] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AIJobResolution(Base):
+    """Append-only operator decision; one resolution per execution, never guessed usage."""
+    __tablename__ = 'ai_job_resolutions'
+    __table_args__ = (
+        CheckConstraint("decision IN ('settle','release','waive_uncertain')", name='ck_ai_resolution_decision'),
+        CheckConstraint("charged_credits >= 0 AND (decision = 'settle' OR charged_credits = 0)", name='ck_ai_resolution_amount'),
+        CheckConstraint("(decision = 'waive_uncertain' AND calculated_credits IS NULL AND waived_credits IS NULL) OR (decision != 'waive_uncertain' AND calculated_credits IS NOT NULL AND waived_credits IS NOT NULL AND calculated_credits >= charged_credits AND waived_credits = calculated_credits - charged_credits)", name='ck_ai_resolution_cap'),
+    )
+    job_id: Mapped[str] = mapped_column(ForeignKey('ai_job_executions.job_id'), primary_key=True)
+    reference: Mapped[str] = mapped_column(String(160), unique=True)
+    decision: Mapped[str] = mapped_column(String(20))
+    charged_credits: Mapped[int] = mapped_column(Integer)
+    calculated_credits: Mapped[int | None] = mapped_column(BigInteger)
+    waived_credits: Mapped[int | None] = mapped_column(BigInteger)
+    cap_to_reservation: Mapped[bool] = mapped_column(Boolean, default=False)
+    reason: Mapped[str] = mapped_column(String(1000))
+    evidence_reference: Mapped[str] = mapped_column(String(200))
+    evidence_kind: Mapped[str] = mapped_column(String(40))
+    usage_basis: Mapped[str] = mapped_column(String(1000))
+    usage_json: Mapped[dict | None] = mapped_column(JSON)
+    actor: Mapped[str] = mapped_column(String(200))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+@event.listens_for(AIJobResolution, 'before_update')
+@event.listens_for(AIJobResolution, 'before_delete')
+def _resolution_mutation_forbidden(_mapper, _connection, _target):
+    raise ValueError('AI reconciliation decisions are immutable')
+
+
+@event.listens_for(AIJobResolution.__table__, 'after_create')
+def _resolution_database_guards(_table, connection, **_kwargs):
+    from .audit_guards import install_resolution_guards
+    install_resolution_guards(connection)
 
 
 @event.listens_for(CreditLedgerEntry, "before_update")

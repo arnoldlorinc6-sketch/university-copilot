@@ -31,6 +31,8 @@ class ReasoningBodyLimitMiddleware:
 
 
 async def safe_validation_error(request, exception):
+    if request.app.state.settings.environment == 'production':
+        return JSONResponse({'detail': 'Invalid request contract.'}, status_code=422)
     if request.url.path in {'/reasoning/text', '/reasoning/visual'}:
         return JSONResponse({'detail': 'Invalid reasoning request contract.'}, status_code=422)
     return await request_validation_exception_handler(request, exception)
