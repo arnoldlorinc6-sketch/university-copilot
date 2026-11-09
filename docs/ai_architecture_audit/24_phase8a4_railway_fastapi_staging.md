@@ -1,5 +1,9 @@
 # Phase 8A.4: Railway FastAPI staging preparation
 
+Historical preparation report. The first hosted deployment subsequently completed;
+see [Phase 8A.5 evidence and current approval gates](25_phase8a5_staging_hardening.md)
+for live configuration, remaining risks and the locally prepared hardening candidate.
+
 ## Audit before implementation (2026-11-08)
 
 Inspected the Phase 8A.1–8A.3 reports, backend runbook, config/deployment validation,

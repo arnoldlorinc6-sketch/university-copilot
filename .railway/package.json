@@ -1,0 +1,14 @@
+{
+  "name": "university-copilot-railway-infrastructure",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit --module nodenext --target es2022 --skipLibCheck railway.ts && node --experimental-strip-types verify.mjs"
+  },
+  "dependencies": {
+    "railway": "3.16.0"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

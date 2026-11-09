@@ -67,6 +67,28 @@ def test_keyless_production_staging_is_explicit_and_capabilities_unavailable(tmp
         transcription_credits_per_minute=10)).values())
 
 
+def test_explicit_database_trust_file_enables_hostname_verification(tmp_path,monkeypatch):
+    from backend.app.deployment import database_url
+    stage_environment(monkeypatch,tmp_path)
+    public_ca=str(Path(__file__).resolve().parents[1]/'backend/certificates/railway-staging-root-ca.crt')
+    monkeypatch.setenv('UNIVERSITY_COPILOT_DATABASE_SSL_ROOT_CERT',public_ca)
+    url=database_url(staging_settings().database_url)
+    assert url.query['sslmode']=='verify-full'
+    assert url.query['sslrootcert']==public_ca
+    assert url.query['connect_timeout']=='5'
+
+
+@pytest.mark.parametrize('kind',['relative','missing','invalid'])
+def test_invalid_database_trust_file_fails_closed_without_connecting(tmp_path,monkeypatch,kind):
+    stage_environment(monkeypatch,tmp_path)
+    path=tmp_path/'invalid-ca.pem';path.write_text('synthetic-private-input')
+    value={'relative':'relative.pem','missing':str(tmp_path/'missing.pem'),'invalid':str(path)}[kind]
+    monkeypatch.setenv('UNIVERSITY_COPILOT_DATABASE_SSL_ROOT_CERT',value)
+    monkeypatch.setattr('backend.railway_runtime.make_engine',lambda *a:pytest.fail('No database access'))
+    with pytest.raises(BackendConfigurationError) as error:main(['serve'])
+    assert 'synthetic-private-input' not in str(error.value) and value not in str(error.value)
+
+
 @pytest.mark.parametrize('key,value', [
     ('UNIVERSITY_COPILOT_BACKEND_ENV', 'development'),
     ('UNIVERSITY_COPILOT_AI_EXECUTION_ENABLED', '1'),
@@ -179,6 +201,16 @@ def test_safe_logging_omits_messages_arguments_and_exception_values():
     text = SafeFormatter().format(record)
     assert json.loads(text)['exception_type'] == 'ValueError'
     assert 'private-fixture-secret' not in text and 'Bearer' not in text
+
+
+def test_concurrency_warning_has_safe_specific_event_without_message_or_arguments():
+    record=logging.LogRecord('uvicorn.error',logging.WARNING,__file__,1,
+        'Exceeded concurrency limit.',(),None)
+    assert json.loads(SafeFormatter().format(record))=={
+        'level':'WARNING','event':'http_concurrency_rejected'}
+    record.args=('synthetic-private-input',)
+    safe=SafeFormatter().format(record)
+    assert 'synthetic-private-input' not in safe and json.loads(safe)['event']=='backend_runtime'
 
 
 def test_staging_audio_sweep_removes_only_known_files(tmp_path):

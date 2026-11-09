@@ -5,6 +5,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import ssl
 import sys
 
 from sqlalchemy import text
@@ -14,10 +15,17 @@ from backend.app.db import make_engine, prepare_schema
 from backend.app.deployment import BackendConfigurationError, database_url, prepare_temp_directory
 
 
+# Uvicorn also counts idle connections against limit_concurrency. Reclaim edge
+# keep-alive sockets promptly without increasing the active-work/resource budget.
+STAGING_KEEP_ALIVE_SECONDS = 1
+
+
 class SafeFormatter(logging.Formatter):
     def format(self, record):
         # No interpolated messages, exception values, URLs, headers, IDs or bodies.
         result = {'level': record.levelname, 'event': 'backend_runtime'}
+        if record.name.startswith('uvicorn') and record.msg == 'Exceeded concurrency limit.' and not record.args:
+            result['event'] = 'http_concurrency_rejected'
         if record.exc_info and record.exc_info[0]:
             result['exception_type'] = record.exc_info[0].__name__
         return json.dumps(result)
@@ -45,8 +53,19 @@ def staging_settings():
             or not expected or url.database != expected or
             set(url.query) - {'sslmode', 'connect_timeout'}):
         raise BackendConfigurationError('Staging requires the private Railway PostgreSQL endpoint and exact expected database.')
-    # Encryption required; certificate identity verification is a separate acceptance gate.
-    url = url.set(query={'sslmode': 'require', 'connect_timeout': '5'})
+    query = {'sslmode': 'require', 'connect_timeout': '5'}
+    root_cert = os.getenv('UNIVERSITY_COPILOT_DATABASE_SSL_ROOT_CERT')
+    if root_cert:
+        path = Path(root_cert)
+        try:
+            if not path.is_absolute() or not path.is_file():
+                raise ValueError()
+            ssl.create_default_context(cafile=str(path))
+        except (ValueError, OSError, ssl.SSLError):
+            raise BackendConfigurationError('Staging requires a valid absolute database CA certificate file.') from None
+        query.update(sslmode='verify-full', sslrootcert=str(path))
+    # Existing deployments remain encrypted until approved CA delivery is configured.
+    url = url.set(query=query)
     if settings.transcription_timeout_seconds > 120 or settings.reasoning.timeout_seconds > 120:
         raise BackendConfigurationError('Staging provider timeout must not exceed 120 seconds.')
     return replace(settings, database_url=url.render_as_string(hide_password=False))
@@ -119,7 +138,7 @@ def main(argv=None):
             app = create_app(settings, engine=engine)
             import uvicorn
             uvicorn.run(app, host='0.0.0.0', port=port, workers=1,
-                limit_concurrency=8, timeout_keep_alive=5, timeout_graceful_shutdown=150,
+                limit_concurrency=8, timeout_keep_alive=STAGING_KEEP_ALIVE_SECONDS, timeout_graceful_shutdown=150,
                 access_log=False, proxy_headers=False, log_config=None)
     finally:
         engine.dispose()

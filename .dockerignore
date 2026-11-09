@@ -9,5 +9,7 @@
 !backend/alembic.ini
 !backend/requirements-staging.txt
 !backend/Dockerfile
+# Public trust anchor only; private keys and other certificate files stay excluded.
+!backend/certificates/railway-staging-root-ca.crt
 !ai_contracts/
 !ai_contracts/*.py
